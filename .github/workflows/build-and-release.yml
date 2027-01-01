@@ -77,27 +77,16 @@ jobs:
             cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DLINGOHIMAL_BUILD_TESTS=ON $EXTRA_ARGS
           fi
 
-      - name: Setup Python 3.11 for ONNX export
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
-      - name: Export English-Nepali model to ONNX
+      - name: Download pre-exported English-Nepali ONNX model
         shell: bash
         run: |
-          python3 -m venv onnx_venv
-          if [ -f "onnx_venv/bin/activate" ]; then
-            source onnx_venv/bin/activate
-          else
-            source onnx_venv/Scripts/activate
-          fi
-          python -m pip install --quiet --upgrade pip setuptools wheel
-          python -m pip install --quiet "torch<2.6" optimum[onnxruntime] transformers sentencepiece
           mkdir -p models/en-ne
-          optimum-cli export onnx --model Helsinki-NLP/opus-mt-en-mul --task seq2seq-lm models/en-ne/
-          rm -f models/en-ne/pytorch_model.bin
-          deactivate
-          rm -rf onnx_venv
+          BASE_URL="https://huggingface.co/Xenova/opus-mt-en-mul/resolve/main"
+          curl -fsSL "$BASE_URL/config.json" -o models/en-ne/config.json
+          curl -fsSL "$BASE_URL/tokenizer_config.json" -o models/en-ne/tokenizer_config.json
+          curl -fsSL "$BASE_URL/vocab.json" -o models/en-ne/vocab.json
+          curl -fsSL "$BASE_URL/onnx/encoder_model.onnx" -o models/en-ne/encoder_model.onnx
+          curl -fsSL "$BASE_URL/onnx/decoder_model.onnx" -o models/en-ne/decoder_model.onnx
           ls -lh models/en-ne
 
       - name: Download whisper.cpp model (ggml-base.bin)
@@ -211,42 +200,42 @@ jobs:
       matrix:
         include:
           - pair: en-ne
-            repo: Helsinki-NLP/opus-mt-en-mul
+            repo: Xenova/opus-mt-en-mul
             name: English to Nepali
             src: en
             dst: ne
           - pair: en-hi
-            repo: Helsinki-NLP/opus-mt-en-hi
+            repo: Xenova/opus-mt-en-hi
             name: English to Hindi
             src: en
             dst: hi
           - pair: en-de
-            repo: Helsinki-NLP/opus-mt-en-de
+            repo: Xenova/opus-mt-en-de
             name: English to German
             src: en
             dst: de
           - pair: en-da
-            repo: Helsinki-NLP/opus-mt-en-da
+            repo: Xenova/opus-mt-en-da
             name: English to Danish
             src: en
             dst: da
           - pair: en-zh
-            repo: Helsinki-NLP/opus-mt-en-zh
+            repo: Xenova/opus-mt-en-zh
             name: English to Chinese
             src: en
             dst: zh
           - pair: en-ko
-            repo: Helsinki-NLP/opus-mt-en-mul
+            repo: Xenova/opus-mt-en-mul
             name: English to Korean
             src: en
             dst: ko
           - pair: en-ja
-            repo: Helsinki-NLP/opus-mt-en-jap
+            repo: Xenova/opus-mt-en-jap
             name: English to Japanese
             src: en
             dst: ja
           - pair: en-ru
-            repo: Helsinki-NLP/opus-mt-en-ru
+            repo: Xenova/opus-mt-en-ru
             name: English to Russian
             src: en
             dst: ru
@@ -283,9 +272,11 @@ jobs:
           }
           EOF
 
-          for f in config.json tokenizer_config.json vocab.json source.spm target.spm pytorch_model.bin; do
+          for f in config.json tokenizer_config.json vocab.json; do
             curl -fsSL "${BASE_URL}/${f}" -o "${STAGE}/${f}" || true
           done
+          curl -fsSL "${BASE_URL}/onnx/encoder_model.onnx" -o "${STAGE}/encoder_model.onnx" || true
+          curl -fsSL "${BASE_URL}/onnx/decoder_model.onnx" -o "${STAGE}/decoder_model.onnx" || true
 
           (cd "${STAGE}" && zip -r "../../${OUT}/LingoHimal-model-${PAIR}-${VER}.zip" .)
 
