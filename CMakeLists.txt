@@ -37,7 +37,9 @@ add_library(lingohimal_core STATIC
     src/common/utf8.cpp
     src/common/cancellation.cpp
     src/language/language_detector.cpp
+    src/audio/audio_devices_win.cpp
     src/models/model_manager.cpp
+    src/speech/speech_pipeline.cpp
     src/translation/translation_cache.cpp
     src/core/translation_engine.cpp
 )
@@ -51,6 +53,10 @@ target_compile_definitions(lingohimal_core
     PUBLIC
         LINGOHIMAL_VERSION="${LINGOHIMAL_VERSION}"
 )
+
+if(WIN32)
+    target_link_libraries(lingohimal_core PUBLIC winmm)
+endif()
 
 lingohimal_apply_warnings(lingohimal_core)
 

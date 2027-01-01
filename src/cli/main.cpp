@@ -1,3 +1,4 @@
+#include "lingohimal/audio/audio_devices.hpp"
 #include "lingohimal/core/translation_engine.hpp"
 #include "lingohimal/language/language_detector.hpp"
 
@@ -203,7 +204,28 @@ int main(int argc, char* argv[]) {
         return HandleModels(rest);
     }
     if (command == "devices") {
-        std::cout << "Audio device enumeration is scheduled for Phase 4 (Speech Translation).\n";
+        const auto inputs = lingohimal::audio::ListInputDevices();
+        const auto outputs = lingohimal::audio::ListOutputDevices();
+
+        std::cout << "Input devices (microphones):\n";
+        if (inputs.empty()) {
+            std::cout << "  (none detected)\n";
+        } else {
+            for (const auto& d : inputs) {
+                std::cout << "  [" << d.id << "] " << d.name
+                          << (d.is_default ? " (default)" : "") << '\n';
+            }
+        }
+
+        std::cout << "\nOutput devices (speakers / virtual mic):\n";
+        if (outputs.empty()) {
+            std::cout << "  (none detected)\n";
+        } else {
+            for (const auto& d : outputs) {
+                std::cout << "  [" << d.id << "] " << d.name
+                          << (d.is_default ? " (default)" : "") << '\n';
+            }
+        }
         return 0;
     }
 

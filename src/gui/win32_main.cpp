@@ -1,3 +1,6 @@
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -5,6 +8,7 @@
 #define _UNICODE
 #endif
 
+#include "lingohimal/audio/audio_devices.hpp"
 #include "lingohimal/common/utf8.hpp"
 #include "lingohimal/core/translation_engine.hpp"
 #include "lingohimal/language/language_detector.hpp"
@@ -37,6 +41,15 @@ constexpr int IDC_MODELS_BTN = 113;
 constexpr int IDC_THEME_BTN = 114;
 constexpr int IDC_COUNTER_LABEL = 115;
 constexpr int IDC_STATUS_LABEL = 116;
+constexpr int IDC_MIC_LABEL = 117;
+constexpr int IDC_MIC_COMBO = 118;
+constexpr int IDC_OUT_LABEL = 119;
+constexpr int IDC_OUT_COMBO = 120;
+constexpr int IDC_REFRESH_DEV_BTN = 121;
+
+inline HMENU ControlId(int id) noexcept {
+    return reinterpret_cast<HMENU>(static_cast<INT_PTR>(id));
+}
 
 struct ThemePalette {
     COLORREF bg;
@@ -69,6 +82,11 @@ struct AppState {
     HBRUSH surface_brush = nullptr;
     HWND source_combo = nullptr;
     HWND target_combo = nullptr;
+    HWND mic_label = nullptr;
+    HWND mic_combo = nullptr;
+    HWND out_label = nullptr;
+    HWND out_combo = nullptr;
+    HWND refresh_dev_btn = nullptr;
     HWND input_edit = nullptr;
     HWND output_edit = nullptr;
     HWND counter_label = nullptr;
@@ -163,6 +181,31 @@ void UpdateCounters(AppState& state) {
 
 void SetStatus(AppState& state, const std::string& message) {
     SetWindowTextW(state.status_label, Utf8ToWide(message).c_str());
+}
+
+void PopulateAudioDevices(AppState& state) {
+    SendMessageW(state.mic_combo, CB_RESETCONTENT, 0, 0);
+    SendMessageW(state.out_combo, CB_RESETCONTENT, 0, 0);
+
+    const auto inputs = lingohimal::audio::ListInputDevices();
+    if (inputs.empty()) {
+        SendMessageW(state.mic_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"(No microphone detected)"));
+    } else {
+        for (const auto& d : inputs) {
+            SendMessageW(state.mic_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(d.name).c_str()));
+        }
+    }
+    SendMessageW(state.mic_combo, CB_SETCURSEL, 0, 0);
+
+    const auto outputs = lingohimal::audio::ListOutputDevices();
+    if (outputs.empty()) {
+        SendMessageW(state.out_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"(No output device detected)"));
+    } else {
+        for (const auto& d : outputs) {
+            SendMessageW(state.out_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(Utf8ToWide(d.name).c_str()));
+        }
+    }
+    SendMessageW(state.out_combo, CB_SETCURSEL, 0, 0);
 }
 
 void HandleTranslate(AppState& state) {
@@ -361,18 +404,19 @@ void LayoutControls(HWND hwnd, AppState& state) {
     const int gap = 10;
     const int top_y = 14;
     const int row_h = 30;
+    const int audio_y = top_y + row_h + 10;
     const int btn_h = 34;
     const int counter_h = 22;
     const int status_h = 24;
 
-    const int pane_top = top_y + row_h + 14;
+    const int pane_top = audio_y + row_h + 12;
     const int status_y = height - status_h - 10;
     const int btn_y = status_y - btn_h - 10;
     const int counter_y = btn_y - counter_h - 6;
     const int pane_h = std::max(80, counter_y - pane_top - 8);
     const int pane_w = std::max(120, (width - (pad * 2) - gap) / 2);
 
-    HDWP hdwp = BeginDeferWindowPos(15);
+    HDWP hdwp = BeginDeferWindowPos(20);
     auto place = [&](HWND ctrl, int x, int y, int w, int h) {
         if (ctrl && hdwp) {
             hdwp = DeferWindowPos(hdwp, ctrl, nullptr, x, y, w, h,
@@ -393,6 +437,17 @@ void LayoutControls(HWND hwnd, AppState& state) {
     place(GetDlgItem(hwnd, IDC_DOWNLOAD_BTN), rx, top_y, 124, row_h);
     rx -= (8 + 110);
     place(GetDlgItem(hwnd, IDC_IMPORT_BTN), rx, top_y, 110, row_h);
+
+    const int refresh_w = 122;
+    const int label_mic_w = 38;
+    const int label_out_w = 56;
+    const int combo_space = std::max(140, (width - (pad * 2) - refresh_w - label_mic_w - label_out_w - 36) / 2);
+    place(state.mic_label, pad, audio_y + 5, label_mic_w, 22);
+    place(state.mic_combo, pad + label_mic_w + 4, audio_y, combo_space, 220);
+    const int out_x = pad + label_mic_w + 4 + combo_space + 12;
+    place(state.out_label, out_x, audio_y + 5, label_out_w, 22);
+    place(state.out_combo, out_x + label_out_w + 4, audio_y, combo_space, 220);
+    place(state.refresh_dev_btn, width - pad - refresh_w, audio_y, refresh_w, row_h);
 
     place(state.input_edit, pad, pane_top, pane_w, pane_h);
     place(state.output_edit, pad + pane_w + gap, pane_top, pane_w, pane_h);
@@ -445,7 +500,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         state->source_combo = CreateWindowW(L"COMBOBOX", L"",
                                             WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST,
                                             0, 0, 0, 0, hwnd,
-                                            reinterpret_cast<HMENU>(IDC_SOURCE_LANG), cs->hInstance, nullptr);
+                                            ControlId(IDC_SOURCE_LANG), cs->hInstance, nullptr);
         SendMessageW(state->source_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Auto Detect"));
         SendMessageW(state->source_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"English (en)"));
         SendMessageW(state->source_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Nepali (ne)"));
@@ -454,12 +509,12 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         HWND swap_btn = CreateWindowW(L"BUTTON", L"Swap",
                                       WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                       0, 0, 0, 0, hwnd,
-                                      reinterpret_cast<HMENU>(IDC_SWAP_BTN), cs->hInstance, nullptr);
+                                      ControlId(IDC_SWAP_BTN), cs->hInstance, nullptr);
 
         state->target_combo = CreateWindowW(L"COMBOBOX", L"",
                                             WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST,
                                             0, 0, 0, 0, hwnd,
-                                            reinterpret_cast<HMENU>(IDC_TARGET_LANG), cs->hInstance, nullptr);
+                                            ControlId(IDC_TARGET_LANG), cs->hInstance, nullptr);
         SendMessageW(state->target_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"Nepali (ne)"));
         SendMessageW(state->target_combo, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(L"English (en)"));
         SendMessageW(state->target_combo, CB_SETCURSEL, 0, 0);
@@ -467,60 +522,82 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         HWND import_btn = CreateWindowW(L"BUTTON", L"Import Model",
                                         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                         0, 0, 0, 0, hwnd,
-                                        reinterpret_cast<HMENU>(IDC_IMPORT_BTN), cs->hInstance, nullptr);
+                                        ControlId(IDC_IMPORT_BTN), cs->hInstance, nullptr);
         HWND download_btn = CreateWindowW(L"BUTTON", L"Download Model",
                                           WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                           0, 0, 0, 0, hwnd,
-                                          reinterpret_cast<HMENU>(IDC_DOWNLOAD_BTN), cs->hInstance, nullptr);
+                                          ControlId(IDC_DOWNLOAD_BTN), cs->hInstance, nullptr);
         HWND models_btn = CreateWindowW(L"BUTTON", L"Models",
                                         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                         0, 0, 0, 0, hwnd,
-                                        reinterpret_cast<HMENU>(IDC_MODELS_BTN), cs->hInstance, nullptr);
+                                        ControlId(IDC_MODELS_BTN), cs->hInstance, nullptr);
         state->theme_btn = CreateWindowW(L"BUTTON", L"Light Mode",
                                          WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                          0, 0, 0, 0, hwnd,
-                                         reinterpret_cast<HMENU>(IDC_THEME_BTN), cs->hInstance, nullptr);
+                                         ControlId(IDC_THEME_BTN), cs->hInstance, nullptr);
+
+        state->mic_label = CreateWindowW(L"STATIC", L"Mic:",
+                                         WS_CHILD | WS_VISIBLE,
+                                         0, 0, 0, 0, hwnd,
+                                         ControlId(IDC_MIC_LABEL), cs->hInstance, nullptr);
+        state->mic_combo = CreateWindowW(L"COMBOBOX", L"",
+                                         WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST,
+                                         0, 0, 0, 0, hwnd,
+                                         ControlId(IDC_MIC_COMBO), cs->hInstance, nullptr);
+        state->out_label = CreateWindowW(L"STATIC", L"Output:",
+                                         WS_CHILD | WS_VISIBLE,
+                                         0, 0, 0, 0, hwnd,
+                                         ControlId(IDC_OUT_LABEL), cs->hInstance, nullptr);
+        state->out_combo = CreateWindowW(L"COMBOBOX", L"",
+                                         WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST,
+                                         0, 0, 0, 0, hwnd,
+                                         ControlId(IDC_OUT_COMBO), cs->hInstance, nullptr);
+        state->refresh_dev_btn = CreateWindowW(L"BUTTON", L"Refresh Devices",
+                                               WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                               0, 0, 0, 0, hwnd,
+                                               ControlId(IDC_REFRESH_DEV_BTN), cs->hInstance, nullptr);
+        PopulateAudioDevices(*state);
 
         state->input_edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                             WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL,
                                             0, 0, 0, 0, hwnd,
-                                            reinterpret_cast<HMENU>(IDC_INPUT_EDIT), cs->hInstance, nullptr);
+                                            ControlId(IDC_INPUT_EDIT), cs->hInstance, nullptr);
         state->output_edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                              WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_READONLY,
                                              0, 0, 0, 0, hwnd,
-                                             reinterpret_cast<HMENU>(IDC_OUTPUT_EDIT), cs->hInstance, nullptr);
+                                             ControlId(IDC_OUTPUT_EDIT), cs->hInstance, nullptr);
 
         state->counter_label = CreateWindowW(L"STATIC", L"Chars: 0  |  Words: 0  |  Detected: und",
                                              WS_CHILD | WS_VISIBLE,
                                              0, 0, 0, 0, hwnd,
-                                             reinterpret_cast<HMENU>(IDC_COUNTER_LABEL), cs->hInstance, nullptr);
+                                             ControlId(IDC_COUNTER_LABEL), cs->hInstance, nullptr);
 
         HWND translate_btn = CreateWindowW(L"BUTTON", L"Translate",
                                            WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON,
                                            0, 0, 0, 0, hwnd,
-                                           reinterpret_cast<HMENU>(IDC_TRANSLATE_BTN), cs->hInstance, nullptr);
+                                           ControlId(IDC_TRANSLATE_BTN), cs->hInstance, nullptr);
         HWND copy_btn = CreateWindowW(L"BUTTON", L"Copy",
                                       WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                       0, 0, 0, 0, hwnd,
-                                      reinterpret_cast<HMENU>(IDC_COPY_BTN), cs->hInstance, nullptr);
+                                      ControlId(IDC_COPY_BTN), cs->hInstance, nullptr);
         HWND clear_btn = CreateWindowW(L"BUTTON", L"Clear",
                                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                        0, 0, 0, 0, hwnd,
-                                       reinterpret_cast<HMENU>(IDC_CLEAR_BTN), cs->hInstance, nullptr);
+                                       ControlId(IDC_CLEAR_BTN), cs->hInstance, nullptr);
         HWND open_btn = CreateWindowW(L"BUTTON", L"Open File",
                                       WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                       0, 0, 0, 0, hwnd,
-                                      reinterpret_cast<HMENU>(IDC_OPEN_FILE_BTN), cs->hInstance, nullptr);
+                                      ControlId(IDC_OPEN_FILE_BTN), cs->hInstance, nullptr);
         HWND save_btn = CreateWindowW(L"BUTTON", L"Save To File",
                                       WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                       0, 0, 0, 0, hwnd,
-                                      reinterpret_cast<HMENU>(IDC_SAVE_FILE_BTN), cs->hInstance, nullptr);
+                                      ControlId(IDC_SAVE_FILE_BTN), cs->hInstance, nullptr);
 
         state->status_label = CreateWindowW(L"STATIC",
                                             L"Ready (offline). Use 'Download Model' or 'Import Model' to enable translation.",
                                             WS_CHILD | WS_VISIBLE,
                                             0, 0, 0, 0, hwnd,
-                                            reinterpret_cast<HMENU>(IDC_STATUS_LABEL), cs->hInstance, nullptr);
+                                            ControlId(IDC_STATUS_LABEL), cs->hInstance, nullptr);
 
         ApplyFont(state->source_combo, state->ui_font);
         ApplyFont(swap_btn, state->ui_font);
@@ -529,6 +606,11 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         ApplyFont(download_btn, state->ui_font);
         ApplyFont(models_btn, state->ui_font);
         ApplyFont(state->theme_btn, state->ui_font);
+        ApplyFont(state->mic_label, state->ui_font);
+        ApplyFont(state->mic_combo, state->ui_font);
+        ApplyFont(state->out_label, state->ui_font);
+        ApplyFont(state->out_combo, state->ui_font);
+        ApplyFont(state->refresh_dev_btn, state->ui_font);
         ApplyFont(state->input_edit, state->text_font);
         ApplyFont(state->output_edit, state->text_font);
         ApplyFont(state->counter_label, state->ui_font);
@@ -606,6 +688,13 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             HandleListModels(hwnd, *state);
         } else if (id == IDC_THEME_BTN) {
             ToggleTheme(hwnd, *state);
+        } else if (id == IDC_REFRESH_DEV_BTN) {
+            PopulateAudioDevices(*state);
+            SetStatus(*state, "Audio input/output devices refreshed.");
+        } else if (id == IDC_MIC_COMBO && code == CBN_SELCHANGE) {
+            SetStatus(*state, "Selected input mic: " + WideToUtf8(GetControlText(state->mic_combo)));
+        } else if (id == IDC_OUT_COMBO && code == CBN_SELCHANGE) {
+            SetStatus(*state, "Selected output device: " + WideToUtf8(GetControlText(state->out_combo)));
         }
         return 0;
     }
