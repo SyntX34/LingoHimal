@@ -19,6 +19,7 @@ option(LINGOHIMAL_BUILD_CLI "Build the command line interface" ON)
 option(LINGOHIMAL_BUILD_GUI "Build the native desktop GUI" ON)
 option(LINGOHIMAL_BUILD_TESTS "Build automated tests" ON)
 option(LINGOHIMAL_ENABLE_SANITIZERS "Enable ASan and UBSan on supported compilers" OFF)
+set(LINGOHIMAL_ONNXRUNTIME_ROOT "" CACHE PATH "Path to unpacked ONNX Runtime C++ SDK")
 
 function(lingohimal_apply_warnings target_name)
     if(MSVC)
@@ -41,6 +42,7 @@ add_library(lingohimal_core STATIC
     src/audio/audio_devices_win.cpp
     src/models/model_manager.cpp
     src/speech/speech_pipeline.cpp
+    src/translation/onnx_backend.cpp
     src/translation/translation_cache.cpp
     src/core/translation_engine.cpp
 )
@@ -57,6 +59,17 @@ target_compile_definitions(lingohimal_core
 
 if(WIN32)
     target_link_libraries(lingohimal_core PUBLIC winmm dxgi)
+endif()
+
+if(LINGOHIMAL_ONNXRUNTIME_ROOT AND EXISTS "${LINGOHIMAL_ONNXRUNTIME_ROOT}/include/onnxruntime_cxx_api.h")
+    target_include_directories(lingohimal_core PUBLIC "${LINGOHIMAL_ONNXRUNTIME_ROOT}/include")
+    if(WIN32)
+        target_link_libraries(lingohimal_core PUBLIC "${LINGOHIMAL_ONNXRUNTIME_ROOT}/lib/onnxruntime.lib")
+    else()
+        target_link_libraries(lingohimal_core PUBLIC "${LINGOHIMAL_ONNXRUNTIME_ROOT}/lib/libonnxruntime.so")
+    endif()
+    target_compile_definitions(lingohimal_core PUBLIC LINGOHIMAL_HAS_ONNXRUNTIME=1)
+    message(STATUS "ONNX Runtime enabled from ${LINGOHIMAL_ONNXRUNTIME_ROOT}")
 endif()
 
 lingohimal_apply_warnings(lingohimal_core)

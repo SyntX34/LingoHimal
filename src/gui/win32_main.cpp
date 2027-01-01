@@ -12,6 +12,7 @@
 #include "lingohimal/common/utf8.hpp"
 #include "lingohimal/core/translation_engine.hpp"
 #include "lingohimal/language/language_detector.hpp"
+#include "lingohimal/translation/onnx_backend.hpp"
 
 #include <windows.h>
 #include <commctrl.h>
@@ -1144,6 +1145,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     InitCommonControlsEx(&icc);
 
     AppState state;
+    state.engine.RegisterBackend(std::make_shared<lingohimal::translation::OnnxTranslationBackend>());
+    const auto startup_models = state.engine.Models().ListModels();
+    if (startup_models.Ok()) {
+        for (const auto& m : startup_models.value) {
+            state.engine.LoadModel(m);
+        }
+    }
 
     const wchar_t* class_name = L"LingoHimalWindowClass";
     WNDCLASSEXW wc{};
