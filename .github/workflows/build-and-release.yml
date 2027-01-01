@@ -77,6 +77,11 @@ jobs:
             cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DLINGOHIMAL_BUILD_TESTS=ON $EXTRA_ARGS
           fi
 
+      - name: Setup Python 3.11 for ONNX export
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
       - name: Export English-Nepali model to ONNX
         shell: bash
         run: |
@@ -86,6 +91,7 @@ jobs:
           else
             source onnx_venv/Scripts/activate
           fi
+          python -m pip install --quiet --upgrade pip setuptools wheel
           python -m pip install --quiet optimum[onnxruntime] transformers sentencepiece torch
           mkdir -p models/en-ne
           optimum-cli export onnx --model Helsinki-NLP/opus-mt-en-mul --task seq2seq-lm models/en-ne/
