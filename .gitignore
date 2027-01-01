@@ -1,0 +1,58 @@
+# Build outputs
+build/
+build-*/
+out/
+dist/
+target/
+downloaded_artifacts/
+release_assets/
+
+# Compiled artifacts
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dylib
+*.dll
+*.exe
+*.pdb
+*.ilk
+
+# CMake generated
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
+compile_commands.json
+Testing/
+
+# IDE and editor
+.vs/
+.cache/
+*.user
+*.suo
+*.swp
+*.swo
+*~
+
+# Models and local data (imported by users, not committed)
+models/*.onnx
+models/*.bin
+models/*.gguf
+models/*.spm
+models/*.vocab
+models/imported/
+*.db
+*.sqlite
+*.sqlite3
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs and temporary files
+*.log
+*.tmp
+release_notes.md
