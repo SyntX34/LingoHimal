@@ -77,6 +77,23 @@ jobs:
           curl -fsSL "$BASE_URL/pytorch_model.bin" -o models/en-ne/pytorch_model.bin || true
           ls -lh models/en-ne
 
+      - name: Download whisper.cpp model (ggml-base.bin)
+        shell: bash
+        run: |
+          mkdir -p models/whisper
+          curl -fsSL "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin" -o models/whisper/ggml-base.bin || true
+          ls -lh models/whisper
+
+      - name: Build whisper.cpp CLI (Windows/Linux)
+        if: matrix.arch != 'x86'
+        shell: bash
+        run: |
+          git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git third_party/whisper.cpp || true
+          if [ -d third_party/whisper.cpp ]; then
+            cmake -S third_party/whisper.cpp -B third_party/whisper.cpp/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF || true
+            cmake --build third_party/whisper.cpp/build --config Release --target whisper-cli --parallel || true
+          fi
+
       - name: Build
         shell: bash
         run: cmake --build build --config ${{ matrix.build_type }} --parallel
@@ -106,12 +123,20 @@ jobs:
           Copy-Item $bin, README.md, LICENSE -Destination $stageCli -Force
           Copy-Item $bin, README.md, LICENSE -Destination $stageCliModel -Force
           if (Test-Path "models/en-ne") { Copy-Item -Recurse "models/en-ne" -Destination "$stageCliModel/models/en-ne" -Force }
+          if (Test-Path "models/whisper") { Copy-Item -Recurse "models/whisper" -Destination "$stageCliModel/models/whisper" -Force }
+          $whisperExe = Get-ChildItem -Path "third_party/whisper.cpp/build" -Filter "whisper-cli.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($whisperExe) {
+            New-Item -ItemType Directory -Force -Path "$stageCliModel/whisper", "$stageGuiModel/whisper" | Out-Null
+            Copy-Item $whisperExe.FullName -Destination "$stageCliModel/whisper/whisper-cli.exe" -Force
+            Copy-Item $whisperExe.FullName -Destination "$stageGuiModel/whisper/whisper-cli.exe" -Force
+          }
 
           Copy-Item $bin, README.md, LICENSE -Destination $stageGui -Force
           if (Test-Path $guiBin) { Copy-Item $guiBin -Destination $stageGui -Force }
           Copy-Item $bin, README.md, LICENSE -Destination $stageGuiModel -Force
           if (Test-Path $guiBin) { Copy-Item $guiBin -Destination $stageGuiModel -Force }
           if (Test-Path "models/en-ne") { Copy-Item -Recurse "models/en-ne" -Destination "$stageGuiModel/models/en-ne" -Force }
+          if (Test-Path "models/whisper") { Copy-Item -Recurse "models/whisper" -Destination "$stageGuiModel/models/whisper" -Force }
 
           Compress-Archive -Path "$stageCli\*" -DestinationPath "$out\LingoHimal-CLI-$ver-windows-$arch.zip" -Force
           Compress-Archive -Path "$stageCliModel\*" -DestinationPath "$out\LingoHimal-CLI-$ver-windows-$arch-with-model.zip" -Force

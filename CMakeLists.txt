@@ -36,6 +36,7 @@ endfunction()
 add_library(lingohimal_core STATIC
     src/common/utf8.cpp
     src/common/cancellation.cpp
+    src/common/hardware_win.cpp
     src/language/language_detector.cpp
     src/audio/audio_devices_win.cpp
     src/models/model_manager.cpp
