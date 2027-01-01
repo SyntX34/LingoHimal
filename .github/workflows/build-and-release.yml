@@ -75,6 +75,7 @@ jobs:
           if (-not (Test-Path $guiBin)) { $guiBin = "build/lingohimal-gui.exe" }
           Copy-Item $bin -Destination $stage -Force
           if (Test-Path $guiBin) { Copy-Item $guiBin -Destination $stage -Force }
+          if (Test-Path "models/en-ne") { Copy-Item -Recurse "models/en-ne" -Destination "$stage/models/en-ne" -Force }
           Copy-Item README.md, LICENSE -Destination $stage -Force
 
           Compress-Archive -Path "$stage\*" -DestinationPath "$out\LingoHimal-CLI-$ver-windows-$arch.zip" -Force

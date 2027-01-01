@@ -11,12 +11,13 @@
 
 #include <windows.h>
 #include <commctrl.h>
+#include <commdlg.h>
 #include <shlobj.h>
 
 #include <algorithm>
+#include <fstream>
 #include <sstream>
 #include <string>
-#include <vector>
 
 namespace {
 
@@ -28,21 +29,68 @@ constexpr int IDC_OUTPUT_EDIT = 105;
 constexpr int IDC_TRANSLATE_BTN = 106;
 constexpr int IDC_COPY_BTN = 107;
 constexpr int IDC_CLEAR_BTN = 108;
-constexpr int IDC_IMPORT_BTN = 109;
-constexpr int IDC_MODELS_BTN = 110;
-constexpr int IDC_COUNTER_LABEL = 111;
-constexpr int IDC_STATUS_LABEL = 112;
+constexpr int IDC_OPEN_FILE_BTN = 109;
+constexpr int IDC_SAVE_FILE_BTN = 110;
+constexpr int IDC_IMPORT_BTN = 111;
+constexpr int IDC_DOWNLOAD_BTN = 112;
+constexpr int IDC_MODELS_BTN = 113;
+constexpr int IDC_THEME_BTN = 114;
+constexpr int IDC_COUNTER_LABEL = 115;
+constexpr int IDC_STATUS_LABEL = 116;
+
+struct ThemePalette {
+    COLORREF bg;
+    COLORREF surface;
+    COLORREF text;
+    COLORREF muted_text;
+    COLORREF accent;
+};
+
+constexpr ThemePalette kDarkTheme{
+    RGB(24, 28, 36),
+    RGB(34, 40, 50),
+    RGB(235, 240, 248),
+    RGB(160, 172, 190),
+    RGB(45, 160, 168),
+};
+
+constexpr ThemePalette kLightTheme{
+    RGB(245, 247, 250),
+    RGB(255, 255, 255),
+    RGB(24, 30, 40),
+    RGB(96, 108, 124),
+    RGB(28, 128, 138),
+};
 
 struct AppState {
     lingohimal::core::TranslationEngine engine;
+    bool dark_mode = true;
+    HBRUSH bg_brush = nullptr;
+    HBRUSH surface_brush = nullptr;
     HWND source_combo = nullptr;
     HWND target_combo = nullptr;
     HWND input_edit = nullptr;
     HWND output_edit = nullptr;
     HWND counter_label = nullptr;
     HWND status_label = nullptr;
+    HWND theme_btn = nullptr;
     HFONT ui_font = nullptr;
-    HFONT mono_font = nullptr;
+    HFONT text_font = nullptr;
+
+    const ThemePalette& Theme() const noexcept {
+        return dark_mode ? kDarkTheme : kLightTheme;
+    }
+
+    void RebuildBrushes() {
+        if (bg_brush) {
+            DeleteObject(bg_brush);
+        }
+        if (surface_brush) {
+            DeleteObject(surface_brush);
+        }
+        bg_brush = CreateSolidBrush(Theme().bg);
+        surface_brush = CreateSolidBrush(Theme().surface);
+    }
 };
 
 std::string WideToUtf8(const std::wstring& wide) {
@@ -128,7 +176,7 @@ void HandleTranslate(AppState& state) {
 
     if (req.text.empty()) {
         SetWindowTextW(state.output_edit, L"");
-        SetStatus(state, "Enter text to translate.");
+        SetStatus(state, "Enter text or open a file to translate.");
         return;
     }
 
@@ -147,6 +195,7 @@ void HandleTranslate(AppState& state) {
 void HandleCopy(HWND owner, AppState& state) {
     const std::wstring text = GetControlText(state.output_edit);
     if (text.empty()) {
+        SetStatus(state, "Nothing to copy.");
         return;
     }
     if (!OpenClipboard(owner)) {
@@ -167,6 +216,72 @@ void HandleCopy(HWND owner, AppState& state) {
     }
     CloseClipboard();
     SetStatus(state, "Copied translated text to clipboard.");
+}
+
+void HandleOpenFile(HWND owner, AppState& state) {
+    wchar_t file_buf[MAX_PATH]{};
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = L"Text & Document Files\0*.txt;*.md;*.csv;*.srt;*.vtt;*.json\0All Files\0*.*\0";
+    ofn.lpstrFile = file_buf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+
+    if (!GetOpenFileNameW(&ofn)) {
+        return;
+    }
+
+    std::ifstream in(std::filesystem::path(file_buf), std::ios::binary);
+    if (!in) {
+        SetStatus(state, "Failed to open selected file.");
+        return;
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    const std::string content = ss.str();
+    if (!lingohimal::utf8::IsValid(content)) {
+        SetStatus(state, "Selected file is not valid UTF-8.");
+        return;
+    }
+
+    SetWindowTextW(state.input_edit, Utf8ToWide(content).c_str());
+    UpdateCounters(state);
+    SetStatus(state, "Loaded file: " + WideToUtf8(std::filesystem::path(file_buf).filename().wstring()));
+}
+
+void HandleSaveFile(HWND owner, AppState& state) {
+    const std::string output_text = WideToUtf8(GetControlText(state.output_edit));
+    const std::string source_text = WideToUtf8(GetControlText(state.input_edit));
+    const std::string& to_save = output_text.empty() ? source_text : output_text;
+
+    if (to_save.empty()) {
+        SetStatus(state, "Nothing to save.");
+        return;
+    }
+
+    wchar_t file_buf[MAX_PATH] = L"translated.txt";
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = L"Text Files (*.txt)\0*.txt\0Markdown (*.md)\0*.md\0All Files\0*.*\0";
+    ofn.lpstrFile = file_buf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = L"txt";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+
+    if (!GetSaveFileNameW(&ofn)) {
+        return;
+    }
+
+    std::ofstream out(std::filesystem::path(file_buf), std::ios::binary | std::ios::trunc);
+    if (!out) {
+        SetStatus(state, "Failed to write output file.");
+        return;
+    }
+    out.write(to_save.data(), static_cast<std::streamsize>(to_save.size()));
+    out.close();
+    SetStatus(state, "Saved file: " + WideToUtf8(std::filesystem::path(file_buf).filename().wstring()));
 }
 
 void HandleImportModel(HWND owner, AppState& state) {
@@ -196,6 +311,23 @@ void HandleImportModel(HWND owner, AppState& state) {
                          imported.value.source_lang + " to " + imported.value.target_lang + ")");
 }
 
+void HandleDownloadModel(HWND owner, AppState& state) {
+    const int choice = MessageBoxW(
+        owner,
+        L"LingoHimal never makes hidden network requests.\n\n"
+        L"Open the official open-source model repository (Hugging Face OPUS-MT / NLLB) "
+        L"in your browser to download a Nepali/English or other language model pack?\n\n"
+        L"After downloading, click 'Import Model' to install it offline.",
+        L"Model Downloader",
+        MB_ICONINFORMATION | MB_YESNO);
+    if (choice == IDYES) {
+        ShellExecuteW(owner, L"open",
+                      L"https://huggingface.co/models?pipeline_tag=translation&language=ne",
+                      nullptr, nullptr, SW_SHOWNORMAL);
+        SetStatus(state, "Opened model repository in browser. Use 'Import Model' after downloading.");
+    }
+}
+
 void HandleListModels(HWND owner, AppState& state) {
     const auto listed = state.engine.Models().ListModels();
     if (!listed.Ok()) {
@@ -206,7 +338,8 @@ void HandleListModels(HWND owner, AppState& state) {
     if (listed.value.empty()) {
         MessageBoxW(owner,
                     L"No local models found in the 'models' folder.\n\n"
-                    L"Click 'Import Model' to add a model directory containing manifest.json.",
+                    L"Click 'Download Model' to fetch one, or 'Import Model' to add a local folder "
+                    L"containing manifest.json.",
                     L"Model Manager", MB_ICONINFORMATION | MB_OK);
         return;
     }
@@ -225,37 +358,71 @@ void LayoutControls(HWND hwnd, AppState& state) {
     const int width = rc.right - rc.left;
     const int height = rc.bottom - rc.top;
     const int pad = 16;
-    const int top_bar_y = 14;
-    const int top_bar_h = 30;
+    const int gap = 10;
+    const int top_y = 14;
+    const int row_h = 30;
+    const int btn_h = 34;
+    const int counter_h = 22;
     const int status_h = 24;
-    const int btn_row_h = 34;
 
-    const int pane_top = top_bar_y + top_bar_h + 14;
-    const int btn_row_y = height - status_h - btn_row_h - 14;
-    const int counter_y = btn_row_y - 24;
-    const int pane_h = counter_y - pane_top - 8;
-    const int pane_w = (width - (pad * 3)) / 2;
+    const int pane_top = top_y + row_h + 14;
+    const int status_y = height - status_h - 10;
+    const int btn_y = status_y - btn_h - 10;
+    const int counter_y = btn_y - counter_h - 6;
+    const int pane_h = std::max(80, counter_y - pane_top - 8);
+    const int pane_w = std::max(120, (width - (pad * 2) - gap) / 2);
 
-    MoveWindow(state.source_combo, pad, top_bar_y, 160, 200, TRUE);
-    MoveWindow(GetDlgItem(hwnd, IDC_SWAP_BTN), pad + 172, top_bar_y, 70, top_bar_h, TRUE);
-    MoveWindow(state.target_combo, pad + 254, top_bar_y, 160, 200, TRUE);
-    MoveWindow(GetDlgItem(hwnd, IDC_IMPORT_BTN), width - pad - 240, top_bar_y, 115, top_bar_h, TRUE);
-    MoveWindow(GetDlgItem(hwnd, IDC_MODELS_BTN), width - pad - 115, top_bar_y, 115, top_bar_h, TRUE);
+    HDWP hdwp = BeginDeferWindowPos(15);
+    auto place = [&](HWND ctrl, int x, int y, int w, int h) {
+        if (ctrl && hdwp) {
+            hdwp = DeferWindowPos(hdwp, ctrl, nullptr, x, y, w, h,
+                                  SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    };
 
-    MoveWindow(state.input_edit, pad, pane_top, pane_w, pane_h > 60 ? pane_h : 60, TRUE);
-    MoveWindow(state.output_edit, pad * 2 + pane_w, pane_top, pane_w, pane_h > 60 ? pane_h : 60, TRUE);
+    place(state.source_combo, pad, top_y, 138, 220);
+    place(GetDlgItem(hwnd, IDC_SWAP_BTN), pad + 146, top_y, 64, row_h);
+    place(state.target_combo, pad + 218, top_y, 138, 220);
 
-    MoveWindow(state.counter_label, pad, counter_y, width - pad * 2, 20, TRUE);
+    int rx = width - pad;
+    rx -= 88;
+    place(state.theme_btn, rx, top_y, 88, row_h);
+    rx -= (8 + 80);
+    place(GetDlgItem(hwnd, IDC_MODELS_BTN), rx, top_y, 80, row_h);
+    rx -= (8 + 124);
+    place(GetDlgItem(hwnd, IDC_DOWNLOAD_BTN), rx, top_y, 124, row_h);
+    rx -= (8 + 110);
+    place(GetDlgItem(hwnd, IDC_IMPORT_BTN), rx, top_y, 110, row_h);
 
-    MoveWindow(GetDlgItem(hwnd, IDC_TRANSLATE_BTN), pad, btn_row_y, 130, btn_row_h, TRUE);
-    MoveWindow(GetDlgItem(hwnd, IDC_COPY_BTN), pad + 142, btn_row_y, 100, btn_row_h, TRUE);
-    MoveWindow(GetDlgItem(hwnd, IDC_CLEAR_BTN), pad + 254, btn_row_y, 100, btn_row_h, TRUE);
+    place(state.input_edit, pad, pane_top, pane_w, pane_h);
+    place(state.output_edit, pad + pane_w + gap, pane_top, pane_w, pane_h);
 
-    MoveWindow(state.status_label, pad, height - status_h - 6, width - pad * 2, status_h, TRUE);
+    place(state.counter_label, pad, counter_y, width - (pad * 2), counter_h);
+
+    place(GetDlgItem(hwnd, IDC_TRANSLATE_BTN), pad, btn_y, 120, btn_h);
+    place(GetDlgItem(hwnd, IDC_COPY_BTN), pad + 130, btn_y, 90, btn_h);
+    place(GetDlgItem(hwnd, IDC_CLEAR_BTN), pad + 230, btn_y, 90, btn_h);
+    place(GetDlgItem(hwnd, IDC_OPEN_FILE_BTN), pad + 338, btn_y, 108, btn_h);
+    place(GetDlgItem(hwnd, IDC_SAVE_FILE_BTN), pad + 456, btn_y, 112, btn_h);
+
+    place(state.status_label, pad, status_y, width - (pad * 2), status_h);
+
+    if (hdwp) {
+        EndDeferWindowPos(hdwp);
+    }
+    InvalidateRect(hwnd, nullptr, TRUE);
 }
 
 void ApplyFont(HWND hwnd, HFONT font) {
     SendMessageW(hwnd, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+}
+
+void ToggleTheme(HWND hwnd, AppState& state) {
+    state.dark_mode = !state.dark_mode;
+    state.RebuildBrushes();
+    SetWindowTextW(state.theme_btn, state.dark_mode ? L"Light Mode" : L"Dark Mode");
+    RedrawWindow(hwnd, nullptr, nullptr,
+                 RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
 }
 
 LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
@@ -266,11 +433,12 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         auto* cs = reinterpret_cast<CREATESTRUCTW*>(lparam);
         state = static_cast<AppState*>(cs->lpCreateParams);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(state));
+        state->RebuildBrushes();
 
         state->ui_font = CreateFontW(-15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                      DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                      CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
-        state->mono_font = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        state->text_font = CreateFontW(-16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
                                        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Nirmala UI");
 
@@ -300,10 +468,18 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                                         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                         0, 0, 0, 0, hwnd,
                                         reinterpret_cast<HMENU>(IDC_IMPORT_BTN), cs->hInstance, nullptr);
+        HWND download_btn = CreateWindowW(L"BUTTON", L"Download Model",
+                                          WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                          0, 0, 0, 0, hwnd,
+                                          reinterpret_cast<HMENU>(IDC_DOWNLOAD_BTN), cs->hInstance, nullptr);
         HWND models_btn = CreateWindowW(L"BUTTON", L"Models",
                                         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                         0, 0, 0, 0, hwnd,
                                         reinterpret_cast<HMENU>(IDC_MODELS_BTN), cs->hInstance, nullptr);
+        state->theme_btn = CreateWindowW(L"BUTTON", L"Light Mode",
+                                         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                         0, 0, 0, 0, hwnd,
+                                         reinterpret_cast<HMENU>(IDC_THEME_BTN), cs->hInstance, nullptr);
 
         state->input_edit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"",
                                             WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL,
@@ -331,9 +507,17 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                        0, 0, 0, 0, hwnd,
                                        reinterpret_cast<HMENU>(IDC_CLEAR_BTN), cs->hInstance, nullptr);
+        HWND open_btn = CreateWindowW(L"BUTTON", L"Open File",
+                                      WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                      0, 0, 0, 0, hwnd,
+                                      reinterpret_cast<HMENU>(IDC_OPEN_FILE_BTN), cs->hInstance, nullptr);
+        HWND save_btn = CreateWindowW(L"BUTTON", L"Save To File",
+                                      WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                      0, 0, 0, 0, hwnd,
+                                      reinterpret_cast<HMENU>(IDC_SAVE_FILE_BTN), cs->hInstance, nullptr);
 
         state->status_label = CreateWindowW(L"STATIC",
-                                            L"Ready (offline). Import a compatible model directory to enable translation.",
+                                            L"Ready (offline). Use 'Download Model' or 'Import Model' to enable translation.",
                                             WS_CHILD | WS_VISIBLE,
                                             0, 0, 0, 0, hwnd,
                                             reinterpret_cast<HMENU>(IDC_STATUS_LABEL), cs->hInstance, nullptr);
@@ -342,18 +526,38 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         ApplyFont(swap_btn, state->ui_font);
         ApplyFont(state->target_combo, state->ui_font);
         ApplyFont(import_btn, state->ui_font);
+        ApplyFont(download_btn, state->ui_font);
         ApplyFont(models_btn, state->ui_font);
-        ApplyFont(state->input_edit, state->mono_font);
-        ApplyFont(state->output_edit, state->mono_font);
+        ApplyFont(state->theme_btn, state->ui_font);
+        ApplyFont(state->input_edit, state->text_font);
+        ApplyFont(state->output_edit, state->text_font);
         ApplyFont(state->counter_label, state->ui_font);
         ApplyFont(translate_btn, state->ui_font);
         ApplyFont(copy_btn, state->ui_font);
         ApplyFont(clear_btn, state->ui_font);
+        ApplyFont(open_btn, state->ui_font);
+        ApplyFont(save_btn, state->ui_font);
         ApplyFont(state->status_label, state->ui_font);
 
         LayoutControls(hwnd, *state);
         return 0;
     }
+
+    case WM_GETMINMAXINFO: {
+        auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
+        mmi->ptMinTrackSize.x = 840;
+        mmi->ptMinTrackSize.y = 480;
+        return 0;
+    }
+
+    case WM_ERASEBKGND:
+        if (state && state->bg_brush) {
+            RECT rc{};
+            GetClientRect(hwnd, &rc);
+            FillRect(reinterpret_cast<HDC>(wparam), &rc, state->bg_brush);
+            return 1;
+        }
+        break;
 
     case WM_SIZE:
         if (state) {
@@ -378,6 +582,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             SetWindowTextW(state->output_edit, L"");
             UpdateCounters(*state);
             SetStatus(*state, "Cleared.");
+        } else if (id == IDC_OPEN_FILE_BTN) {
+            HandleOpenFile(hwnd, *state);
+        } else if (id == IDC_SAVE_FILE_BTN) {
+            HandleSaveFile(hwnd, *state);
         } else if (id == IDC_SWAP_BTN) {
             const LRESULT src_idx = SendMessageW(state->source_combo, CB_GETCURSEL, 0, 0);
             const LRESULT dst_idx = SendMessageW(state->target_combo, CB_GETCURSEL, 0, 0);
@@ -392,25 +600,53 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             }
         } else if (id == IDC_IMPORT_BTN) {
             HandleImportModel(hwnd, *state);
+        } else if (id == IDC_DOWNLOAD_BTN) {
+            HandleDownloadModel(hwnd, *state);
         } else if (id == IDC_MODELS_BTN) {
             HandleListModels(hwnd, *state);
+        } else if (id == IDC_THEME_BTN) {
+            ToggleTheme(hwnd, *state);
         }
         return 0;
     }
 
-    case WM_CTLCOLORSTATIC: {
-        auto hdc = reinterpret_cast<HDC>(wparam);
-        SetBkColor(hdc, GetSysColor(COLOR_WINDOW));
-        return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
-    }
+    case WM_CTLCOLORSTATIC:
+        if (state && state->bg_brush) {
+            auto hdc = reinterpret_cast<HDC>(wparam);
+            auto ctrl = reinterpret_cast<HWND>(lparam);
+            if (ctrl == state->output_edit) {
+                SetTextColor(hdc, state->Theme().text);
+                SetBkColor(hdc, state->Theme().surface);
+                return reinterpret_cast<LRESULT>(state->surface_brush);
+            }
+            SetTextColor(hdc, state->Theme().muted_text);
+            SetBkColor(hdc, state->Theme().bg);
+            return reinterpret_cast<LRESULT>(state->bg_brush);
+        }
+        break;
+
+    case WM_CTLCOLOREDIT:
+        if (state && state->surface_brush) {
+            auto hdc = reinterpret_cast<HDC>(wparam);
+            SetTextColor(hdc, state->Theme().text);
+            SetBkColor(hdc, state->Theme().surface);
+            return reinterpret_cast<LRESULT>(state->surface_brush);
+        }
+        break;
 
     case WM_DESTROY:
         if (state) {
             if (state->ui_font) {
                 DeleteObject(state->ui_font);
             }
-            if (state->mono_font) {
-                DeleteObject(state->mono_font);
+            if (state->text_font) {
+                DeleteObject(state->text_font);
+            }
+            if (state->bg_brush) {
+                DeleteObject(state->bg_brush);
+            }
+            if (state->surface_brush) {
+                DeleteObject(state->surface_brush);
             }
         }
         PostQuitMessage(0);
@@ -437,14 +673,15 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     wc.hInstance = instance;
     wc.lpszClassName = class_name;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
+    wc.hbrBackground = nullptr;
     wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1));
     wc.hIconSm = LoadIconW(instance, MAKEINTRESOURCEW(1));
     RegisterClassExW(&wc);
 
     HWND hwnd = CreateWindowExW(
-        0, class_name, L"LingoHimal — Offline Language Translator",
-        WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 920, 600,
+        0, class_name, L"LingoHimal Offline Language Translator",
+        WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+        CW_USEDEFAULT, CW_USEDEFAULT, 980, 620,
         nullptr, nullptr, instance, &state);
     if (!hwnd) {
         return 1;

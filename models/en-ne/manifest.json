@@ -1,0 +1,8 @@
+{
+    "id": "opus-en-ne",
+    "name": "English to Nepali (OPUS-MT)",
+    "version": "1.0.0",
+    "backend": "onnxruntime",
+    "source_lang": "en",
+    "target_lang": "ne"
+}
