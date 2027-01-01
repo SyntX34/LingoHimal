@@ -149,10 +149,102 @@ jobs:
           name: release-${{ matrix.name }}
           path: dist/out-*/*
 
+  package-models:
+    name: Package Model (${{ matrix.pair }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pair: en-ne
+            repo: Helsinki-NLP/opus-mt-en-mul
+            name: English to Nepali
+            src: en
+            dst: ne
+          - pair: en-hi
+            repo: Helsinki-NLP/opus-mt-en-hi
+            name: English to Hindi
+            src: en
+            dst: hi
+          - pair: en-de
+            repo: Helsinki-NLP/opus-mt-en-de
+            name: English to German
+            src: en
+            dst: de
+          - pair: en-da
+            repo: Helsinki-NLP/opus-mt-en-da
+            name: English to Danish
+            src: en
+            dst: da
+          - pair: en-zh
+            repo: Helsinki-NLP/opus-mt-en-zh
+            name: English to Chinese
+            src: en
+            dst: zh
+          - pair: en-ko
+            repo: Helsinki-NLP/opus-mt-en-mul
+            name: English to Korean
+            src: en
+            dst: ko
+          - pair: en-ja
+            repo: Helsinki-NLP/opus-mt-en-jap
+            name: English to Japanese
+            src: en
+            dst: ja
+          - pair: en-ru
+            repo: Helsinki-NLP/opus-mt-en-ru
+            name: English to Russian
+            src: en
+            dst: ru
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Read version
+        id: ver
+        shell: bash
+        run: |
+          VER=$(tr -d ' \r\n' < version.txt)
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Download and package model pack
+        shell: bash
+        run: |
+          VER="${{ steps.ver.outputs.version }}"
+          PAIR="${{ matrix.pair }}"
+          BASE_URL="https://huggingface.co/${{ matrix.repo }}/resolve/main"
+          STAGE="dist/model-${PAIR}"
+          OUT="dist/out-model-${PAIR}"
+          mkdir -p "${STAGE}" "${OUT}"
+
+          cat > "${STAGE}/manifest.json" <<EOF
+          {
+              "id": "opus-${PAIR}",
+              "name": "${{ matrix.name }} (OPUS-MT)",
+              "version": "1.0.0",
+              "backend": "onnxruntime",
+              "source_lang": "${{ matrix.src }}",
+              "target_lang": "${{ matrix.dst }}"
+          }
+          EOF
+
+          for f in config.json tokenizer_config.json vocab.json source.spm target.spm pytorch_model.bin; do
+            curl -fsSL "${BASE_URL}/${f}" -o "${STAGE}/${f}" || true
+          done
+
+          (cd "${STAGE}" && zip -r "../../${OUT}/LingoHimal-model-${PAIR}-${VER}.zip" .)
+
+      - name: Upload model artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-model-${{ matrix.pair }}
+          path: dist/out-model-${{ matrix.pair }}/*
+
   release:
     name: Create GitHub Release
     if: github.event_name == 'workflow_dispatch'
-    needs: build
+    needs: [ build, package-models ]
     runs-on: ubuntu-latest
 
     steps:
