@@ -51,6 +51,19 @@ jobs:
         shell: bash
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DLINGOHIMAL_BUILD_TESTS=ON
 
+      - name: Download default English-Nepali model files
+        shell: bash
+        run: |
+          mkdir -p models/en-ne
+          BASE_URL="https://huggingface.co/Helsinki-NLP/opus-mt-en-mul/resolve/main"
+          curl -fsSL "$BASE_URL/config.json" -o models/en-ne/config.json || true
+          curl -fsSL "$BASE_URL/tokenizer_config.json" -o models/en-ne/tokenizer_config.json || true
+          curl -fsSL "$BASE_URL/vocab.json" -o models/en-ne/vocab.json || true
+          curl -fsSL "$BASE_URL/source.spm" -o models/en-ne/source.spm || true
+          curl -fsSL "$BASE_URL/target.spm" -o models/en-ne/target.spm || true
+          curl -fsSL "$BASE_URL/pytorch_model.bin" -o models/en-ne/pytorch_model.bin || true
+          ls -lh models/en-ne
+
       - name: Build
         shell: bash
         run: cmake --build build --config ${{ matrix.build_type }} --parallel
@@ -95,6 +108,10 @@ jobs:
           mkdir -p "dist/stage-${ARCH}" "dist/out-${ARCH}"
 
           cp build/lingohimal "dist/stage-${ARCH}/"
+          if [ -d "models/en-ne" ]; then
+            mkdir -p "dist/stage-${ARCH}/models"
+            cp -r models/en-ne "dist/stage-${ARCH}/models/en-ne"
+          fi
           cp README.md LICENSE "dist/stage-${ARCH}/"
           tar -czf "dist/out-${ARCH}/LingoHimal-CLI-${VER}-${OS_NAME}-${ARCH}.tar.gz" -C "dist/stage-${ARCH}" .
 

@@ -172,12 +172,80 @@ int HandleModels(const std::vector<std::string>& args) {
     return 2;
 }
 
+int RunInteractiveMenu() {
+    std::cout << "LingoHimal " << LINGOHIMAL_VERSION << " (Interactive CLI)\n\n";
+    while (true) {
+        std::cout << "Choose an option:\n"
+                  << "  1) Translate text\n"
+                  << "  2) Detect language\n"
+                  << "  3) List audio devices\n"
+                  << "  4) List local models\n"
+                  << "  5) Help\n"
+                  << "  0) Exit\n"
+                  << "\nSelection: " << std::flush;
+
+        std::string choice;
+        if (!std::getline(std::cin, choice)) {
+            return 0;
+        }
+
+        if (choice == "0" || choice == "exit" || choice == "quit") {
+            return 0;
+        } else if (choice == "1") {
+            std::string from_lang;
+            std::string to_lang;
+            std::string text;
+            std::cout << "Source language (auto, en, ne) [auto]: " << std::flush;
+            std::getline(std::cin, from_lang);
+            if (from_lang.empty()) {
+                from_lang = "auto";
+            }
+            std::cout << "Target language (en, ne) [ne]: " << std::flush;
+            std::getline(std::cin, to_lang);
+            if (to_lang.empty()) {
+                to_lang = "ne";
+            }
+            std::cout << "Text: " << std::flush;
+            std::getline(std::cin, text);
+            HandleTranslate({"--from", from_lang, "--to", to_lang, "--text", text});
+            std::cout << '\n';
+        } else if (choice == "2") {
+            std::string text;
+            std::cout << "Text: " << std::flush;
+            std::getline(std::cin, text);
+            HandleDetect({"--text", text});
+            std::cout << '\n';
+        } else if (choice == "3") {
+            const auto inputs = lingohimal::audio::ListInputDevices();
+            const auto outputs = lingohimal::audio::ListOutputDevices();
+            std::cout << "\nInput devices (microphones):\n";
+            for (const auto& d : inputs) {
+                std::cout << "  [" << d.id << "] " << d.name
+                          << (d.is_default ? " (default)" : "") << '\n';
+            }
+            std::cout << "\nOutput devices (speakers / virtual mic):\n";
+            for (const auto& d : outputs) {
+                std::cout << "  [" << d.id << "] " << d.name
+                          << (d.is_default ? " (default)" : "") << '\n';
+            }
+            std::cout << '\n';
+        } else if (choice == "4") {
+            HandleModels({"list"});
+            std::cout << '\n';
+        } else if (choice == "5") {
+            PrintHelp();
+            std::cout << '\n';
+        } else {
+            std::cout << "Invalid option. Enter 0 through 5.\n\n";
+        }
+    }
+}
+
 } /* namespace */
 
 int main(int argc, char* argv[]) {
     if (argc < 2) {
-        PrintHelp();
-        return 0;
+        return RunInteractiveMenu();
     }
 
     const std::string command = argv[1];

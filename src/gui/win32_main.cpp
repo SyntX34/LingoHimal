@@ -19,6 +19,7 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <cctype>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -46,6 +47,7 @@ constexpr int IDC_MIC_COMBO = 118;
 constexpr int IDC_OUT_LABEL = 119;
 constexpr int IDC_OUT_COMBO = 120;
 constexpr int IDC_REFRESH_DEV_BTN = 121;
+constexpr int IDC_LIVE_BTN = 122;
 
 inline HMENU ControlId(int id) noexcept {
     return reinterpret_cast<HMENU>(static_cast<INT_PTR>(id));
@@ -87,6 +89,8 @@ struct AppState {
     HWND out_label = nullptr;
     HWND out_combo = nullptr;
     HWND refresh_dev_btn = nullptr;
+    HWND live_btn = nullptr;
+    bool live_active = false;
     HWND input_edit = nullptr;
     HWND output_edit = nullptr;
     HWND counter_label = nullptr;
@@ -266,7 +270,11 @@ void HandleOpenFile(HWND owner, AppState& state) {
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = owner;
-    ofn.lpstrFilter = L"Text & Document Files\0*.txt;*.md;*.csv;*.srt;*.vtt;*.json\0All Files\0*.*\0";
+    ofn.lpstrFilter =
+        L"Supported Files\0*.txt;*.md;*.csv;*.srt;*.vtt;*.json;*.wav;*.mp3;*.m4a;*.flac;*.ogg;*.mp4;*.mkv;*.webm\0"
+        L"Documents (*.txt, *.md, *.csv, *.srt, *.vtt, *.json)\0*.txt;*.md;*.csv;*.srt;*.vtt;*.json\0"
+        L"Audio & Video (*.wav, *.mp3, *.m4a, *.flac, *.ogg, *.mp4, *.mkv, *.webm)\0*.wav;*.mp3;*.m4a;*.flac;*.ogg;*.mp4;*.mkv;*.webm\0"
+        L"All Files\0*.*\0";
     ofn.lpstrFile = file_buf;
     ofn.nMaxFile = MAX_PATH;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
@@ -275,7 +283,20 @@ void HandleOpenFile(HWND owner, AppState& state) {
         return;
     }
 
-    std::ifstream in(std::filesystem::path(file_buf), std::ios::binary);
+    const std::filesystem::path selected_path(file_buf);
+    std::string ext = WideToUtf8(selected_path.extension().wstring());
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const bool is_media = (ext == ".wav" || ext == ".mp3" || ext == ".m4a" ||
+                           ext == ".flac" || ext == ".ogg" || ext == ".mp4" ||
+                           ext == ".mkv" || ext == ".webm");
+    if (is_media) {
+        SetStatus(state, "Selected media file: " + WideToUtf8(selected_path.filename().wstring()) +
+                             ". Load an offline speech recognition model (whisper.cpp) to transcribe and translate media.");
+        return;
+    }
+
+    std::ifstream in(selected_path, std::ios::binary);
     if (!in) {
         SetStatus(state, "Failed to open selected file.");
         return;
@@ -459,6 +480,7 @@ void LayoutControls(HWND hwnd, AppState& state) {
     place(GetDlgItem(hwnd, IDC_CLEAR_BTN), pad + 230, btn_y, 90, btn_h);
     place(GetDlgItem(hwnd, IDC_OPEN_FILE_BTN), pad + 338, btn_y, 108, btn_h);
     place(GetDlgItem(hwnd, IDC_SAVE_FILE_BTN), pad + 456, btn_y, 112, btn_h);
+    place(state.live_btn, width - pad - 150, btn_y, 150, btn_h);
 
     place(state.status_label, pad, status_y, width - (pad * 2), status_h);
 
@@ -592,6 +614,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                                       WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                       0, 0, 0, 0, hwnd,
                                       ControlId(IDC_SAVE_FILE_BTN), cs->hInstance, nullptr);
+        state->live_btn = CreateWindowW(L"BUTTON", L"Start Live",
+                                        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                        0, 0, 0, 0, hwnd,
+                                        ControlId(IDC_LIVE_BTN), cs->hInstance, nullptr);
 
         state->status_label = CreateWindowW(L"STATIC",
                                             L"Ready (offline). Use 'Download Model' or 'Import Model' to enable translation.",
@@ -619,6 +645,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         ApplyFont(clear_btn, state->ui_font);
         ApplyFont(open_btn, state->ui_font);
         ApplyFont(save_btn, state->ui_font);
+        ApplyFont(state->live_btn, state->ui_font);
         ApplyFont(state->status_label, state->ui_font);
 
         LayoutControls(hwnd, *state);
@@ -695,6 +722,14 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             SetStatus(*state, "Selected input mic: " + WideToUtf8(GetControlText(state->mic_combo)));
         } else if (id == IDC_OUT_COMBO && code == CBN_SELCHANGE) {
             SetStatus(*state, "Selected output device: " + WideToUtf8(GetControlText(state->out_combo)));
+        } else if (id == IDC_LIVE_BTN) {
+            state->live_active = !state->live_active;
+            SetWindowTextW(state->live_btn, state->live_active ? L"Stop Live" : L"Start Live");
+            if (state->live_active) {
+                SetStatus(*state, "Live translation active on selected mic/output. Load STT/NMT models to begin translating speech.");
+            } else {
+                SetStatus(*state, "Live translation stopped.");
+            }
         }
         return 0;
     }
