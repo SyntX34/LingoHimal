@@ -73,7 +73,7 @@ if(LINGOHIMAL_BUILD_GUI AND WIN32)
         src/gui/win32_main.cpp
         resources/windows/lingohimal.rc
     )
-    target_link_libraries(lingohimal-gui PRIVATE lingohimal_core comctl32 shell32 ole32)
+    target_link_libraries(lingohimal-gui PRIVATE lingohimal_core comctl32 shell32 ole32 dwmapi)
     if(MINGW)
         target_link_options(lingohimal-gui PRIVATE -municode)
     endif()

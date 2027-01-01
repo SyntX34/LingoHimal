@@ -2,6 +2,10 @@
   #define MyAppVersion "0.1.0"
 #endif
 
+#ifndef MyVariant
+  #define MyVariant "GUI"
+#endif
+
 #ifndef MyAppArch
   #define MyAppArch "x64"
 #endif
@@ -36,7 +40,7 @@ DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 LicenseFile=..\..\LICENSE
 OutputDir={#MyOutputDir}
-OutputBaseFilename=LingoHimal-{#MyAppVersion}-windows-{#MyAppArch}-setup
+OutputBaseFilename=LingoHimalSetup-{#MyVariant}-{#MyAppVersion}-{#MyAppArch}
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern

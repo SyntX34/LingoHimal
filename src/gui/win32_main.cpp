@@ -16,13 +16,18 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <commdlg.h>
+#include <dwmapi.h>
+#include <shellapi.h>
 #include <shlobj.h>
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <ctime>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -48,6 +53,22 @@ constexpr int IDC_OUT_LABEL = 119;
 constexpr int IDC_OUT_COMBO = 120;
 constexpr int IDC_REFRESH_DEV_BTN = 121;
 constexpr int IDC_LIVE_BTN = 122;
+constexpr int IDC_PIN_BTN = 123;
+constexpr int IDC_FONT_DOWN_BTN = 124;
+constexpr int IDC_FONT_UP_BTN = 125;
+constexpr int IDC_HISTORY_BTN = 126;
+constexpr int IDC_AUTOTRANS_BTN = 127;
+constexpr int IDC_ABOUT_BTN = 128;
+
+constexpr UINT_PTR TIMER_AUTOTRANSLATE = 1;
+constexpr UINT AUTOTRANSLATE_DEBOUNCE_MS = 400;
+
+struct HistoryEntry {
+    std::string source_lang;
+    std::string target_lang;
+    std::string source_text;
+    std::string target_text;
+};
 
 inline HMENU ControlId(int id) noexcept {
     return reinterpret_cast<HMENU>(static_cast<INT_PTR>(id));
@@ -90,7 +111,18 @@ struct AppState {
     HWND out_combo = nullptr;
     HWND refresh_dev_btn = nullptr;
     HWND live_btn = nullptr;
+    HWND pin_btn = nullptr;
+    HWND font_down_btn = nullptr;
+    HWND font_up_btn = nullptr;
+    HWND history_btn = nullptr;
+    HWND autotrans_btn = nullptr;
+    HWND about_btn = nullptr;
     bool live_active = false;
+    bool pinned = false;
+    bool auto_translate = false;
+    bool save_history = true;
+    int text_font_px = 16;
+    std::vector<HistoryEntry> history;
     HWND input_edit = nullptr;
     HWND output_edit = nullptr;
     HWND counter_label = nullptr;
@@ -212,6 +244,93 @@ void PopulateAudioDevices(AppState& state) {
     SendMessageW(state.out_combo, CB_SETCURSEL, 0, 0);
 }
 
+void ApplyDarkTitleBar(HWND hwnd, bool dark) {
+    const BOOL value = dark ? TRUE : FALSE;
+    DwmSetWindowAttribute(hwnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &value, sizeof(value));
+}
+
+void UpdateTextFont(AppState& state) {
+    HFONT new_font = CreateFontW(-state.text_font_px, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+                                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+                                 CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Nirmala UI");
+    if (new_font) {
+        if (state.text_font) {
+            DeleteObject(state.text_font);
+        }
+        state.text_font = new_font;
+        SendMessageW(state.input_edit, WM_SETFONT, reinterpret_cast<WPARAM>(state.text_font), TRUE);
+        SendMessageW(state.output_edit, WM_SETFONT, reinterpret_cast<WPARAM>(state.text_font), TRUE);
+    }
+}
+
+void LoadPathIntoEditor(AppState& state, const std::filesystem::path& selected_path) {
+    std::string ext = WideToUtf8(selected_path.extension().wstring());
+    std::transform(ext.begin(), ext.end(), ext.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const bool is_media = (ext == ".wav" || ext == ".mp3" || ext == ".m4a" ||
+                           ext == ".flac" || ext == ".ogg" || ext == ".mp4" ||
+                           ext == ".mkv" || ext == ".webm");
+    if (is_media) {
+        SetStatus(state, "Selected media file: " + WideToUtf8(selected_path.filename().wstring()) +
+                             ". Load an offline speech recognition model (whisper.cpp) to transcribe and translate media.");
+        return;
+    }
+
+    std::ifstream in(selected_path, std::ios::binary);
+    if (!in) {
+        SetStatus(state, "Failed to open selected file.");
+        return;
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    const std::string content = ss.str();
+    if (!lingohimal::utf8::IsValid(content)) {
+        SetStatus(state, "Selected file is not valid UTF-8.");
+        return;
+    }
+
+    SetWindowTextW(state.input_edit, Utf8ToWide(content).c_str());
+    UpdateCounters(state);
+    SetStatus(state, "Loaded file: " + WideToUtf8(selected_path.filename().wstring()));
+}
+
+void ShowHistoryDialog(HWND owner, AppState& state) {
+    if (state.history.empty()) {
+        MessageBoxW(owner,
+                    L"No translations recorded in this session yet.\n\n"
+                    L"All history stays strictly local on your device.",
+                    L"Translation History", MB_ICONINFORMATION | MB_OK);
+        return;
+    }
+    std::ostringstream ss;
+    for (std::size_t i = state.history.size(); i > 0; --i) {
+        const auto& e = state.history[i - 1];
+        ss << "[" << e.source_lang << " -> " << e.target_lang << "] "
+           << e.source_text << "  =>  " << e.target_text << "\n\n";
+    }
+    MessageBoxW(owner, Utf8ToWide(ss.str()).c_str(),
+                L"Translation History (Local Only)", MB_ICONINFORMATION | MB_OK);
+}
+
+void ShowAboutDialog(HWND owner, AppState& state) {
+    const auto listed = state.engine.Models().ListModels();
+    const std::size_t model_count = listed.Ok() ? listed.value.size() : 0;
+    std::ostringstream ss;
+    ss << "LingoHimal v" << LINGOHIMAL_VERSION << "\n"
+       << "Offline-first, privacy-focused language translator.\n\n"
+       << "Author: syntx (MIT License)\n"
+       << "Repository: https://github.com/SyntX34/LingoHimal\n"
+       << "Local models found: " << model_count << "\n\n"
+       << "Shortcuts:\n"
+       << "  Ctrl+Enter  Translate\n"
+       << "  Ctrl+O      Open File or Media\n"
+       << "  Ctrl+S      Save Output\n"
+       << "  Ctrl+L      Clear\n"
+       << "  Drag & Drop files directly onto the window.";
+    MessageBoxW(owner, Utf8ToWide(ss.str()).c_str(),
+                L"About LingoHimal", MB_ICONINFORMATION | MB_OK);
+}
+
 void HandleTranslate(AppState& state) {
     lingohimal::translation::TranslationRequest req;
     req.text = WideToUtf8(GetControlText(state.input_edit));
@@ -235,6 +354,12 @@ void HandleTranslate(AppState& state) {
     }
 
     SetWindowTextW(state.output_edit, Utf8ToWide(result.value.translated_text).c_str());
+    if (state.save_history) {
+        state.history.push_back({result.value.detected_source_lang,
+                                 result.value.target_lang,
+                                 req.text,
+                                 result.value.translated_text});
+    }
     SetStatus(state, "Translated (" + result.value.detected_source_lang + " to " +
                          result.value.target_lang + ")");
 }
@@ -283,35 +408,7 @@ void HandleOpenFile(HWND owner, AppState& state) {
         return;
     }
 
-    const std::filesystem::path selected_path(file_buf);
-    std::string ext = WideToUtf8(selected_path.extension().wstring());
-    std::transform(ext.begin(), ext.end(), ext.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    const bool is_media = (ext == ".wav" || ext == ".mp3" || ext == ".m4a" ||
-                           ext == ".flac" || ext == ".ogg" || ext == ".mp4" ||
-                           ext == ".mkv" || ext == ".webm");
-    if (is_media) {
-        SetStatus(state, "Selected media file: " + WideToUtf8(selected_path.filename().wstring()) +
-                             ". Load an offline speech recognition model (whisper.cpp) to transcribe and translate media.");
-        return;
-    }
-
-    std::ifstream in(selected_path, std::ios::binary);
-    if (!in) {
-        SetStatus(state, "Failed to open selected file.");
-        return;
-    }
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    const std::string content = ss.str();
-    if (!lingohimal::utf8::IsValid(content)) {
-        SetStatus(state, "Selected file is not valid UTF-8.");
-        return;
-    }
-
-    SetWindowTextW(state.input_edit, Utf8ToWide(content).c_str());
-    UpdateCounters(state);
-    SetStatus(state, "Loaded file: " + WideToUtf8(std::filesystem::path(file_buf).filename().wstring()));
+    LoadPathIntoEditor(state, std::filesystem::path(file_buf));
 }
 
 void HandleSaveFile(HWND owner, AppState& state) {
@@ -478,9 +575,15 @@ void LayoutControls(HWND hwnd, AppState& state) {
     place(GetDlgItem(hwnd, IDC_TRANSLATE_BTN), pad, btn_y, 120, btn_h);
     place(GetDlgItem(hwnd, IDC_COPY_BTN), pad + 130, btn_y, 90, btn_h);
     place(GetDlgItem(hwnd, IDC_CLEAR_BTN), pad + 230, btn_y, 90, btn_h);
-    place(GetDlgItem(hwnd, IDC_OPEN_FILE_BTN), pad + 338, btn_y, 108, btn_h);
-    place(GetDlgItem(hwnd, IDC_SAVE_FILE_BTN), pad + 456, btn_y, 112, btn_h);
-    place(state.live_btn, width - pad - 150, btn_y, 150, btn_h);
+    place(GetDlgItem(hwnd, IDC_OPEN_FILE_BTN), pad + 338, btn_y, 92, btn_h);
+    place(GetDlgItem(hwnd, IDC_SAVE_FILE_BTN), pad + 438, btn_y, 96, btn_h);
+    place(state.history_btn, pad + 542, btn_y, 72, btn_h);
+    place(state.autotrans_btn, pad + 622, btn_y, 82, btn_h);
+    place(state.font_down_btn, pad + 712, btn_y, 34, btn_h);
+    place(state.font_up_btn, pad + 750, btn_y, 34, btn_h);
+    place(state.pin_btn, pad + 792, btn_y, 50, btn_h);
+    place(state.about_btn, pad + 850, btn_y, 60, btn_h);
+    place(state.live_btn, width - pad - 110, btn_y, 110, btn_h);
 
     place(state.status_label, pad, status_y, width - (pad * 2), status_h);
 
@@ -497,6 +600,7 @@ void ApplyFont(HWND hwnd, HFONT font) {
 void ToggleTheme(HWND hwnd, AppState& state) {
     state.dark_mode = !state.dark_mode;
     state.RebuildBrushes();
+    ApplyDarkTitleBar(hwnd, state.dark_mode);
     SetWindowTextW(state.theme_btn, state.dark_mode ? L"Light Mode" : L"Dark Mode");
     RedrawWindow(hwnd, nullptr, nullptr,
                  RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
@@ -618,6 +722,30 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                                         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
                                         0, 0, 0, 0, hwnd,
                                         ControlId(IDC_LIVE_BTN), cs->hInstance, nullptr);
+        state->history_btn = CreateWindowW(L"BUTTON", L"History",
+                                           WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                           0, 0, 0, 0, hwnd,
+                                           ControlId(IDC_HISTORY_BTN), cs->hInstance, nullptr);
+        state->autotrans_btn = CreateWindowW(L"BUTTON", L"Auto: Off",
+                                             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                             0, 0, 0, 0, hwnd,
+                                             ControlId(IDC_AUTOTRANS_BTN), cs->hInstance, nullptr);
+        state->font_down_btn = CreateWindowW(L"BUTTON", L"A-",
+                                             WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                             0, 0, 0, 0, hwnd,
+                                             ControlId(IDC_FONT_DOWN_BTN), cs->hInstance, nullptr);
+        state->font_up_btn = CreateWindowW(L"BUTTON", L"A+",
+                                           WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                           0, 0, 0, 0, hwnd,
+                                           ControlId(IDC_FONT_UP_BTN), cs->hInstance, nullptr);
+        state->pin_btn = CreateWindowW(L"BUTTON", L"Pin",
+                                       WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                       0, 0, 0, 0, hwnd,
+                                       ControlId(IDC_PIN_BTN), cs->hInstance, nullptr);
+        state->about_btn = CreateWindowW(L"BUTTON", L"About",
+                                         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON,
+                                         0, 0, 0, 0, hwnd,
+                                         ControlId(IDC_ABOUT_BTN), cs->hInstance, nullptr);
 
         state->status_label = CreateWindowW(L"STATIC",
                                             L"Ready (offline). Use 'Download Model' or 'Import Model' to enable translation.",
@@ -646,18 +774,48 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         ApplyFont(open_btn, state->ui_font);
         ApplyFont(save_btn, state->ui_font);
         ApplyFont(state->live_btn, state->ui_font);
+        ApplyFont(state->history_btn, state->ui_font);
+        ApplyFont(state->autotrans_btn, state->ui_font);
+        ApplyFont(state->font_down_btn, state->ui_font);
+        ApplyFont(state->font_up_btn, state->ui_font);
+        ApplyFont(state->pin_btn, state->ui_font);
+        ApplyFont(state->about_btn, state->ui_font);
         ApplyFont(state->status_label, state->ui_font);
 
+        ApplyDarkTitleBar(hwnd, state->dark_mode);
+        DragAcceptFiles(hwnd, TRUE);
         LayoutControls(hwnd, *state);
         return 0;
     }
 
     case WM_GETMINMAXINFO: {
         auto* mmi = reinterpret_cast<MINMAXINFO*>(lparam);
-        mmi->ptMinTrackSize.x = 840;
-        mmi->ptMinTrackSize.y = 480;
+        mmi->ptMinTrackSize.x = 1060;
+        mmi->ptMinTrackSize.y = 500;
         return 0;
     }
+
+    case WM_DROPFILES:
+        if (state) {
+            auto hdrop = reinterpret_cast<HDROP>(wparam);
+            wchar_t path[MAX_PATH]{};
+            if (DragQueryFileW(hdrop, 0, path, MAX_PATH) > 0) {
+                LoadPathIntoEditor(*state, std::filesystem::path(path));
+            }
+            DragFinish(hdrop);
+            return 0;
+        }
+        break;
+
+    case WM_TIMER:
+        if (state && wparam == TIMER_AUTOTRANSLATE) {
+            KillTimer(hwnd, TIMER_AUTOTRANSLATE);
+            if (state->auto_translate) {
+                HandleTranslate(*state);
+            }
+            return 0;
+        }
+        break;
 
     case WM_ERASEBKGND:
         if (state && state->bg_brush) {
@@ -682,6 +840,10 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         const int code = HIWORD(wparam);
         if (id == IDC_INPUT_EDIT && code == EN_CHANGE) {
             UpdateCounters(*state);
+            if (state->auto_translate) {
+                KillTimer(hwnd, TIMER_AUTOTRANSLATE);
+                SetTimer(hwnd, TIMER_AUTOTRANSLATE, AUTOTRANSLATE_DEBOUNCE_MS, nullptr);
+            }
         } else if (id == IDC_TRANSLATE_BTN) {
             HandleTranslate(*state);
         } else if (id == IDC_COPY_BTN) {
@@ -730,6 +892,26 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             } else {
                 SetStatus(*state, "Live translation stopped.");
             }
+        } else if (id == IDC_HISTORY_BTN) {
+            ShowHistoryDialog(hwnd, *state);
+        } else if (id == IDC_AUTOTRANS_BTN) {
+            state->auto_translate = !state->auto_translate;
+            SetWindowTextW(state->autotrans_btn, state->auto_translate ? L"Auto: On" : L"Auto: Off");
+            SetStatus(*state, state->auto_translate ? "Auto-translate enabled (400ms debounce)." : "Auto-translate disabled.");
+        } else if (id == IDC_FONT_DOWN_BTN) {
+            state->text_font_px = std::max(12, state->text_font_px - 2);
+            UpdateTextFont(*state);
+        } else if (id == IDC_FONT_UP_BTN) {
+            state->text_font_px = std::min(32, state->text_font_px + 2);
+            UpdateTextFont(*state);
+        } else if (id == IDC_PIN_BTN) {
+            state->pinned = !state->pinned;
+            SetWindowPos(hwnd, state->pinned ? HWND_TOPMOST : HWND_NOTOPMOST,
+                         0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+            SetWindowTextW(state->pin_btn, state->pinned ? L"Unpin" : L"Pin");
+            SetStatus(*state, state->pinned ? "Window pinned on top." : "Window unpinned.");
+        } else if (id == IDC_ABOUT_BTN) {
+            ShowAboutDialog(hwnd, *state);
         }
         return 0;
     }
@@ -803,9 +985,9 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     RegisterClassExW(&wc);
 
     HWND hwnd = CreateWindowExW(
-        0, class_name, L"LingoHimal Offline Language Translator",
+        0, class_name, L"LingoHimal 0.2.0 Offline Language Translator",
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
-        CW_USEDEFAULT, CW_USEDEFAULT, 980, 620,
+        CW_USEDEFAULT, CW_USEDEFAULT, 1080, 640,
         nullptr, nullptr, instance, &state);
     if (!hwnd) {
         return 1;
