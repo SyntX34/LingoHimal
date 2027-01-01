@@ -513,28 +513,73 @@ void HandleListModels(HWND owner, AppState& state) {
                 L"Installed Local Models", MB_ICONINFORMATION | MB_OK);
 }
 
+HMENU BuildMenuBar() {
+    HMENU bar = CreateMenu();
+
+    HMENU file_menu = CreatePopupMenu();
+    AppendMenuW(file_menu, MF_STRING, IDC_OPEN_FILE_BTN, L"&Open File or Media...\tCtrl+O");
+    AppendMenuW(file_menu, MF_STRING, IDC_SAVE_FILE_BTN, L"&Save Output To File...\tCtrl+S");
+    AppendMenuW(file_menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(file_menu, MF_STRING, IDC_HISTORY_BTN, L"&History...");
+    AppendMenuW(file_menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(file_menu, MF_STRING, 9001, L"E&xit");
+    AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(file_menu), L"&File");
+
+    HMENU edit_menu = CreatePopupMenu();
+    AppendMenuW(edit_menu, MF_STRING, IDC_TRANSLATE_BTN, L"&Translate\tCtrl+Enter");
+    AppendMenuW(edit_menu, MF_STRING, IDC_COPY_BTN, L"&Copy Output");
+    AppendMenuW(edit_menu, MF_STRING, IDC_CLEAR_BTN, L"C&lear All\tCtrl+L");
+    AppendMenuW(edit_menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(edit_menu, MF_STRING, IDC_AUTOTRANS_BTN, L"&Toggle Auto-Translate (400ms)");
+    AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(edit_menu), L"&Edit");
+
+    HMENU models_menu = CreatePopupMenu();
+    AppendMenuW(models_menu, MF_STRING, IDC_IMPORT_BTN, L"&Import Local Model...");
+    AppendMenuW(models_menu, MF_STRING, IDC_DOWNLOAD_BTN, L"&Download Model (Browser)...");
+    AppendMenuW(models_menu, MF_STRING, IDC_MODELS_BTN, L"&Installed Models...");
+    AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(models_menu), L"&Models");
+
+    HMENU audio_menu = CreatePopupMenu();
+    AppendMenuW(audio_menu, MF_STRING, IDC_REFRESH_DEV_BTN, L"&Refresh Audio Devices");
+    AppendMenuW(audio_menu, MF_STRING, IDC_LIVE_BTN, L"Toggle &Live Translation");
+    AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(audio_menu), L"&Audio");
+
+    HMENU view_menu = CreatePopupMenu();
+    AppendMenuW(view_menu, MF_STRING, IDC_THEME_BTN, L"Toggle &Dark / Light Theme");
+    AppendMenuW(view_menu, MF_STRING, IDC_PIN_BTN, L"Toggle &Always on Top");
+    AppendMenuW(view_menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(view_menu, MF_STRING, IDC_FONT_UP_BTN, L"Increase Font Size (&A+)");
+    AppendMenuW(view_menu, MF_STRING, IDC_FONT_DOWN_BTN, L"Decrease Font Size (&A-)");
+    AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(view_menu), L"&View");
+
+    HMENU help_menu = CreatePopupMenu();
+    AppendMenuW(help_menu, MF_STRING, IDC_ABOUT_BTN, L"&About LingoHimal...");
+    AppendMenuW(bar, MF_POPUP, reinterpret_cast<UINT_PTR>(help_menu), L"&Help");
+
+    return bar;
+}
+
 void LayoutControls(HWND hwnd, AppState& state) {
     RECT rc{};
     GetClientRect(hwnd, &rc);
     const int width = rc.right - rc.left;
     const int height = rc.bottom - rc.top;
-    const int pad = 16;
-    const int gap = 10;
+    const int pad = 18;
+    const int gap = 14;
     const int top_y = 14;
     const int row_h = 30;
     const int audio_y = top_y + row_h + 10;
     const int btn_h = 34;
     const int counter_h = 22;
-    const int status_h = 24;
+    const int status_h = 22;
 
-    const int pane_top = audio_y + row_h + 12;
+    const int pane_top = audio_y + row_h + 14;
     const int status_y = height - status_h - 10;
     const int btn_y = status_y - btn_h - 10;
-    const int counter_y = btn_y - counter_h - 6;
-    const int pane_h = std::max(80, counter_y - pane_top - 8);
-    const int pane_w = std::max(120, (width - (pad * 2) - gap) / 2);
+    const int pane_h = std::max(100, btn_y - pane_top - 12);
+    const int pane_w = std::max(140, (width - (pad * 2) - gap) / 2);
 
-    HDWP hdwp = BeginDeferWindowPos(20);
+    HDWP hdwp = BeginDeferWindowPos(12);
     auto place = [&](HWND ctrl, int x, int y, int w, int h) {
         if (ctrl && hdwp) {
             hdwp = DeferWindowPos(hdwp, ctrl, nullptr, x, y, w, h,
@@ -542,48 +587,26 @@ void LayoutControls(HWND hwnd, AppState& state) {
         }
     };
 
-    place(state.source_combo, pad, top_y, 138, 220);
-    place(GetDlgItem(hwnd, IDC_SWAP_BTN), pad + 146, top_y, 64, row_h);
-    place(state.target_combo, pad + 218, top_y, 138, 220);
+    place(state.source_combo, pad, top_y, 150, 220);
+    place(GetDlgItem(hwnd, IDC_SWAP_BTN), pad + 160, top_y, 66, row_h);
+    place(state.target_combo, pad + 236, top_y, 150, 220);
+    place(state.live_btn, width - pad - 120, top_y, 120, row_h);
 
-    int rx = width - pad;
-    rx -= 88;
-    place(state.theme_btn, rx, top_y, 88, row_h);
-    rx -= (8 + 80);
-    place(GetDlgItem(hwnd, IDC_MODELS_BTN), rx, top_y, 80, row_h);
-    rx -= (8 + 124);
-    place(GetDlgItem(hwnd, IDC_DOWNLOAD_BTN), rx, top_y, 124, row_h);
-    rx -= (8 + 110);
-    place(GetDlgItem(hwnd, IDC_IMPORT_BTN), rx, top_y, 110, row_h);
-
-    const int refresh_w = 122;
-    const int label_mic_w = 38;
-    const int label_out_w = 56;
-    const int combo_space = std::max(140, (width - (pad * 2) - refresh_w - label_mic_w - label_out_w - 36) / 2);
+    const int label_mic_w = 34;
+    const int label_out_w = 54;
+    const int combo_space = std::max(140, (width - (pad * 2) - label_mic_w - label_out_w - 28) / 2);
     place(state.mic_label, pad, audio_y + 5, label_mic_w, 22);
     place(state.mic_combo, pad + label_mic_w + 4, audio_y, combo_space, 220);
-    const int out_x = pad + label_mic_w + 4 + combo_space + 12;
+    const int out_x = pad + label_mic_w + 4 + combo_space + 14;
     place(state.out_label, out_x, audio_y + 5, label_out_w, 22);
     place(state.out_combo, out_x + label_out_w + 4, audio_y, combo_space, 220);
-    place(state.refresh_dev_btn, width - pad - refresh_w, audio_y, refresh_w, row_h);
 
     place(state.input_edit, pad, pane_top, pane_w, pane_h);
     place(state.output_edit, pad + pane_w + gap, pane_top, pane_w, pane_h);
 
-    place(state.counter_label, pad, counter_y, width - (pad * 2), counter_h);
-
-    place(GetDlgItem(hwnd, IDC_TRANSLATE_BTN), pad, btn_y, 120, btn_h);
-    place(GetDlgItem(hwnd, IDC_COPY_BTN), pad + 130, btn_y, 90, btn_h);
-    place(GetDlgItem(hwnd, IDC_CLEAR_BTN), pad + 230, btn_y, 90, btn_h);
-    place(GetDlgItem(hwnd, IDC_OPEN_FILE_BTN), pad + 338, btn_y, 92, btn_h);
-    place(GetDlgItem(hwnd, IDC_SAVE_FILE_BTN), pad + 438, btn_y, 96, btn_h);
-    place(state.history_btn, pad + 542, btn_y, 72, btn_h);
-    place(state.autotrans_btn, pad + 622, btn_y, 82, btn_h);
-    place(state.font_down_btn, pad + 712, btn_y, 34, btn_h);
-    place(state.font_up_btn, pad + 750, btn_y, 34, btn_h);
-    place(state.pin_btn, pad + 792, btn_y, 50, btn_h);
-    place(state.about_btn, pad + 850, btn_y, 60, btn_h);
-    place(state.live_btn, width - pad - 110, btn_y, 110, btn_h);
+    place(state.counter_label, pad, btn_y + 7, width - pad * 2 - 240, counter_h);
+    place(GetDlgItem(hwnd, IDC_COPY_BTN), width - pad - 220, btn_y, 92, btn_h);
+    place(GetDlgItem(hwnd, IDC_TRANSLATE_BTN), width - pad - 118, btn_y, 118, btn_h);
 
     place(state.status_label, pad, status_y, width - (pad * 2), status_h);
 
@@ -782,6 +805,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
         ApplyFont(state->about_btn, state->ui_font);
         ApplyFont(state->status_label, state->ui_font);
 
+        SetMenu(hwnd, BuildMenuBar());
         ApplyDarkTitleBar(hwnd, state->dark_mode);
         DragAcceptFiles(hwnd, TRUE);
         LayoutControls(hwnd, *state);
@@ -912,6 +936,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             SetStatus(*state, state->pinned ? "Window pinned on top." : "Window unpinned.");
         } else if (id == IDC_ABOUT_BTN) {
             ShowAboutDialog(hwnd, *state);
+        } else if (id == 9001) {
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
         }
         return 0;
     }

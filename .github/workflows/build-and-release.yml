@@ -26,14 +26,22 @@ jobs:
           - name: windows-x64
             os: windows-latest
             arch: x64
+            cmake_arch: x64
+            build_type: Release
+          - name: windows-x86
+            os: windows-latest
+            arch: x86
+            cmake_arch: Win32
             build_type: Release
           - name: linux-x86_64
             os: ubuntu-latest
             arch: x86_64
+            cmake_arch: ""
             build_type: Release
           - name: macos-arm64
             os: macos-latest
             arch: arm64
+            cmake_arch: ""
             build_type: Release
 
     steps:
@@ -49,7 +57,12 @@ jobs:
 
       - name: Configure CMake
         shell: bash
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DLINGOHIMAL_BUILD_TESTS=ON
+        run: |
+          if [ -n "${{ matrix.cmake_arch }}" ]; then
+            cmake -S . -B build -A ${{ matrix.cmake_arch }} -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DLINGOHIMAL_BUILD_TESTS=ON
+          else
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DLINGOHIMAL_BUILD_TESTS=ON
+          fi
 
       - name: Download default English-Nepali model files
         shell: bash
@@ -72,38 +85,45 @@ jobs:
         shell: bash
         run: ctest --test-dir build -C ${{ matrix.build_type }} --output-on-failure
 
-      - name: Package Windows (CLI & GUI - zip, exe)
+      - name: Package Windows (CLI & GUI, with and without model - zip, exe)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $ver = "${{ steps.ver.outputs.version }}"
           $arch = "${{ matrix.arch }}"
           $stageCli = "dist/stage-cli-$arch"
+          $stageCliModel = "dist/stage-cli-model-$arch"
           $stageGui = "dist/stage-gui-$arch"
+          $stageGuiModel = "dist/stage-gui-model-$arch"
           $out = "dist/out-$arch"
-          New-Item -ItemType Directory -Force -Path $stageCli, $stageGui, $out | Out-Null
+          New-Item -ItemType Directory -Force -Path $stageCli, $stageCliModel, $stageGui, $stageGuiModel, $out | Out-Null
 
           $bin = "build/Release/lingohimal.exe"
           if (-not (Test-Path $bin)) { $bin = "build/lingohimal.exe" }
           $guiBin = "build/Release/lingohimal-gui.exe"
           if (-not (Test-Path $guiBin)) { $guiBin = "build/lingohimal-gui.exe" }
 
-          Copy-Item $bin -Destination $stageCli -Force
-          if (Test-Path "models/en-ne") { Copy-Item -Recurse "models/en-ne" -Destination "$stageCli/models/en-ne" -Force }
-          Copy-Item README.md, LICENSE -Destination $stageCli -Force
+          Copy-Item $bin, README.md, LICENSE -Destination $stageCli -Force
+          Copy-Item $bin, README.md, LICENSE -Destination $stageCliModel -Force
+          if (Test-Path "models/en-ne") { Copy-Item -Recurse "models/en-ne" -Destination "$stageCliModel/models/en-ne" -Force }
 
-          Copy-Item $bin -Destination $stageGui -Force
+          Copy-Item $bin, README.md, LICENSE -Destination $stageGui -Force
           if (Test-Path $guiBin) { Copy-Item $guiBin -Destination $stageGui -Force }
-          if (Test-Path "models/en-ne") { Copy-Item -Recurse "models/en-ne" -Destination "$stageGui/models/en-ne" -Force }
-          Copy-Item README.md, LICENSE -Destination $stageGui -Force
+          Copy-Item $bin, README.md, LICENSE -Destination $stageGuiModel -Force
+          if (Test-Path $guiBin) { Copy-Item $guiBin -Destination $stageGuiModel -Force }
+          if (Test-Path "models/en-ne") { Copy-Item -Recurse "models/en-ne" -Destination "$stageGuiModel/models/en-ne" -Force }
 
           Compress-Archive -Path "$stageCli\*" -DestinationPath "$out\LingoHimal-CLI-$ver-windows-$arch.zip" -Force
+          Compress-Archive -Path "$stageCliModel\*" -DestinationPath "$out\LingoHimal-CLI-$ver-windows-$arch-with-model.zip" -Force
           Compress-Archive -Path "$stageGui\*" -DestinationPath "$out\LingoHimal-GUI-$ver-windows-$arch.zip" -Force
+          Compress-Archive -Path "$stageGuiModel\*" -DestinationPath "$out\LingoHimal-GUI-$ver-windows-$arch-with-model.zip" -Force
 
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (Test-Path $iscc) {
             & $iscc "/DMyAppVersion=$ver" "/DMyVariant=CLI" "/DMyAppArch=$arch" "/DMyAppExeName=lingohimal.exe" "/DMySourceDir=..\..\$stageCli" "/DMyOutputDir=..\..\$out" "installer\windows\LingoHimal.iss"
+            & $iscc "/DMyAppVersion=$ver" "/DMyVariant=CLI-with-model" "/DMyAppArch=$arch" "/DMyAppExeName=lingohimal.exe" "/DMySourceDir=..\..\$stageCliModel" "/DMyOutputDir=..\..\$out" "installer\windows\LingoHimal.iss"
             & $iscc "/DMyAppVersion=$ver" "/DMyVariant=GUI" "/DMyAppArch=$arch" "/DMyAppExeName=lingohimal-gui.exe" "/DMySourceDir=..\..\$stageGui" "/DMyOutputDir=..\..\$out" "installer\windows\LingoHimal.iss"
+            & $iscc "/DMyAppVersion=$ver" "/DMyVariant=GUI-with-model" "/DMyAppArch=$arch" "/DMyAppExeName=lingohimal-gui.exe" "/DMySourceDir=..\..\$stageGuiModel" "/DMyOutputDir=..\..\$out" "installer\windows\LingoHimal.iss"
           }
 
       - name: Package Linux or macOS (tar.gz)
