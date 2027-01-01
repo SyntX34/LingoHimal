@@ -281,6 +281,11 @@ jobs:
           name: release-model-${{ matrix.pair }}
           path: dist/out-model-${{ matrix.pair }}/*
 
+      - name: Cleanup model staging
+        if: always()
+        shell: bash
+        run: rm -rf dist
+
   release:
     name: Create GitHub Release
     if: github.event_name == 'workflow_dispatch'
@@ -394,3 +399,8 @@ jobs:
           body_path: release_notes.md
           prerelease: ${{ steps.version_step.outputs.prerelease == 'true' }}
           files: release_assets/*
+
+      - name: Cleanup release files
+        if: always()
+        shell: bash
+        run: rm -rf downloaded_artifacts release_assets release_notes.md
