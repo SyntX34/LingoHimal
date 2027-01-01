@@ -60,6 +60,9 @@ constexpr int IDC_FONT_UP_BTN = 125;
 constexpr int IDC_HISTORY_BTN = 126;
 constexpr int IDC_AUTOTRANS_BTN = 127;
 constexpr int IDC_ABOUT_BTN = 128;
+constexpr int IDC_SAVE_AUDIO_BTN = 129;
+
+constexpr std::size_t kMaxRecordedSamples = 16000U * 60U * 10U; /* 10 minutes at 16 kHz */
 
 constexpr UINT_PTR TIMER_AUTOTRANSLATE = 1;
 constexpr UINT_PTR TIMER_AUDIO_LEVEL = 2;
@@ -123,6 +126,7 @@ struct AppState {
     HWAVEIN wave_in = nullptr;
     WAVEHDR wave_hdr{};
     std::vector<std::int16_t> audio_buf;
+    std::vector<std::int16_t> recorded_pcm;
     bool pinned = false;
     bool auto_translate = false;
     bool save_history = true;
@@ -416,6 +420,71 @@ void HandleOpenFile(HWND owner, AppState& state) {
     LoadPathIntoEditor(state, std::filesystem::path(file_buf));
 }
 
+bool WriteWavFile(const std::filesystem::path& path,
+                  const std::vector<std::int16_t>& samples,
+                  std::uint32_t sample_rate_hz) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        return false;
+    }
+    const std::uint16_t channels = 1;
+    const std::uint16_t bits_per_sample = 16;
+    const std::uint32_t byte_rate = sample_rate_hz * channels * (bits_per_sample / 8);
+    const std::uint16_t block_align = channels * (bits_per_sample / 8);
+    const std::uint32_t data_size = static_cast<std::uint32_t>(samples.size() * sizeof(std::int16_t));
+    const std::uint32_t riff_size = 36 + data_size;
+
+    out.write("RIFF", 4);
+    out.write(reinterpret_cast<const char*>(&riff_size), 4);
+    out.write("WAVE", 4);
+    out.write("fmt ", 4);
+    const std::uint32_t fmt_size = 16;
+    const std::uint16_t audio_format = 1;
+    out.write(reinterpret_cast<const char*>(&fmt_size), 4);
+    out.write(reinterpret_cast<const char*>(&audio_format), 2);
+    out.write(reinterpret_cast<const char*>(&channels), 2);
+    out.write(reinterpret_cast<const char*>(&sample_rate_hz), 4);
+    out.write(reinterpret_cast<const char*>(&byte_rate), 4);
+    out.write(reinterpret_cast<const char*>(&block_align), 2);
+    out.write(reinterpret_cast<const char*>(&bits_per_sample), 2);
+    out.write("data", 4);
+    out.write(reinterpret_cast<const char*>(&data_size), 4);
+    if (!samples.empty()) {
+        out.write(reinterpret_cast<const char*>(samples.data()), static_cast<std::streamsize>(data_size));
+    }
+    return out.good();
+}
+
+void HandleSaveAudio(HWND owner, AppState& state) {
+    if (state.recorded_pcm.empty()) {
+        SetStatus(state, "No recorded audio yet. Click 'Start Live' to record from your microphone.");
+        return;
+    }
+
+    wchar_t file_buf[MAX_PATH] = L"recording.wav";
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = L"WAV Audio (*.wav)\0*.wav\0All Files\0*.*\0";
+    ofn.lpstrFile = file_buf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrDefExt = L"wav";
+    ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+
+    if (!GetSaveFileNameW(&ofn)) {
+        return;
+    }
+
+    const std::filesystem::path target_path(file_buf);
+    if (!WriteWavFile(target_path, state.recorded_pcm, 16000)) {
+        SetStatus(state, "Failed to write WAV recording.");
+        return;
+    }
+    const double seconds = static_cast<double>(state.recorded_pcm.size()) / 16000.0;
+    SetStatus(state, "Saved " + std::to_string(static_cast<int>(seconds)) +
+                         "s WAV recording: " + WideToUtf8(target_path.filename().wstring()));
+}
+
 void HandleSaveFile(HWND owner, AppState& state) {
     const std::string output_text = WideToUtf8(GetControlText(state.output_edit));
     const std::string source_text = WideToUtf8(GetControlText(state.input_edit));
@@ -524,6 +593,7 @@ HMENU BuildMenuBar() {
     HMENU file_menu = CreatePopupMenu();
     AppendMenuW(file_menu, MF_STRING, IDC_OPEN_FILE_BTN, L"&Open File or Media...\tCtrl+O");
     AppendMenuW(file_menu, MF_STRING, IDC_SAVE_FILE_BTN, L"&Save Output To File...\tCtrl+S");
+    AppendMenuW(file_menu, MF_STRING, IDC_SAVE_AUDIO_BTN, L"Save &Recorded Audio (.wav)...");
     AppendMenuW(file_menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(file_menu, MF_STRING, IDC_HISTORY_BTN, L"&History...");
     AppendMenuW(file_menu, MF_SEPARATOR, 0, nullptr);
@@ -854,9 +924,15 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                     }
                 }
                 const int pct = (peak * 100) / 32767;
+                if (state->recorded_pcm.size() + state->audio_buf.size() <= kMaxRecordedSamples) {
+                    state->recorded_pcm.insert(state->recorded_pcm.end(),
+                                               state->audio_buf.begin(),
+                                               state->audio_buf.end());
+                }
+                const int rec_sec = static_cast<int>(state->recorded_pcm.size() / 16000U);
                 const std::string tag = (pct >= 4) ? "SPEAKING" : "silent";
-                SetStatus(*state, "Live Mic: " + std::to_string(pct) + "% [" + tag +
-                                      "] (STT/NMT runtime not linked yet)");
+                SetStatus(*state, "Recording (" + std::to_string(rec_sec) + "s) | Mic: " +
+                                      std::to_string(pct) + "% [" + tag + "]");
                 waveInUnprepareHeader(state->wave_in, &state->wave_hdr, sizeof(WAVEHDR));
                 state->wave_hdr = WAVEHDR{};
                 state->wave_hdr.lpData = reinterpret_cast<LPSTR>(state->audio_buf.data());
@@ -908,6 +984,8 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             HandleOpenFile(hwnd, *state);
         } else if (id == IDC_SAVE_FILE_BTN) {
             HandleSaveFile(hwnd, *state);
+        } else if (id == IDC_SAVE_AUDIO_BTN) {
+            HandleSaveAudio(hwnd, *state);
         } else if (id == IDC_SWAP_BTN) {
             const LRESULT src_idx = SendMessageW(state->source_combo, CB_GETCURSEL, 0, 0);
             const LRESULT dst_idx = SendMessageW(state->target_combo, CB_GETCURSEL, 0, 0);
@@ -949,6 +1027,7 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                 const LRESULT dev_sel = SendMessageW(state->mic_combo, CB_GETCURSEL, 0, 0);
                 const UINT dev_id = dev_sel >= 0 ? static_cast<UINT>(dev_sel) : WAVE_MAPPER;
                 if (waveInOpen(&state->wave_in, dev_id, &fmt, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR) {
+                    state->recorded_pcm.clear();
                     state->audio_buf.assign(3200, 0);
                     state->wave_hdr = WAVEHDR{};
                     state->wave_hdr.lpData = reinterpret_cast<LPSTR>(state->audio_buf.data());
@@ -972,7 +1051,9 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
                     waveInClose(state->wave_in);
                     state->wave_in = nullptr;
                 }
-                SetStatus(*state, "Live mic capture stopped.");
+                const int rec_sec = static_cast<int>(state->recorded_pcm.size() / 16000U);
+                SetStatus(*state, "Recording stopped (" + std::to_string(rec_sec) +
+                                      "s captured). Use File -> Save Recorded Audio (.wav) to save.");
             }
         } else if (id == IDC_HISTORY_BTN) {
             ShowHistoryDialog(hwnd, *state);

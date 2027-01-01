@@ -153,4 +153,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.
 
 ## License
 
-MIT License. Copyright (c) 2027 syntx. See [LICENSE](LICENSE).
+MIT License. Copyright (c) 2027 SyntX. See [LICENSE](LICENSE).
