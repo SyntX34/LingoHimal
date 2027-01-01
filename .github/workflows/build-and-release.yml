@@ -55,13 +55,26 @@ jobs:
           VER=$(tr -d ' \r\n' < version.txt)
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
+      - name: Download ONNX Runtime C++ SDK (Windows x64)
+        if: runner.os == 'Windows' && matrix.arch == 'x64'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path third_party | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/microsoft/onnxruntime/releases/download/v1.20.1/onnxruntime-win-x64-1.20.1.zip" -OutFile third_party/ort.zip
+          Expand-Archive -Path third_party/ort.zip -DestinationPath third_party -Force
+          Move-Item -Path third_party/onnxruntime-win-x64-1.20.1 -Destination third_party/onnxruntime -Force
+
       - name: Configure CMake
         shell: bash
         run: |
+          EXTRA_ARGS=""
+          if [ -d "third_party/onnxruntime" ]; then
+            EXTRA_ARGS="-DLINGOHIMAL_ONNXRUNTIME_ROOT=$(pwd)/third_party/onnxruntime"
+          fi
           if [ -n "${{ matrix.cmake_arch }}" ]; then
-            cmake -S . -B build -A ${{ matrix.cmake_arch }} -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DLINGOHIMAL_BUILD_TESTS=ON
+            cmake -S . -B build -A ${{ matrix.cmake_arch }} -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DLINGOHIMAL_BUILD_TESTS=ON $EXTRA_ARGS
           else
-            cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DLINGOHIMAL_BUILD_TESTS=ON
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DLINGOHIMAL_BUILD_TESTS=ON $EXTRA_ARGS
           fi
 
       - name: Download default English-Nepali model files
@@ -122,6 +135,12 @@ jobs:
 
           Copy-Item $bin, README.md, LICENSE -Destination $stageCli -Force
           Copy-Item $bin, README.md, LICENSE -Destination $stageCliModel -Force
+          if (Test-Path "third_party/onnxruntime/lib/onnxruntime.dll") {
+            Copy-Item "third_party/onnxruntime/lib/onnxruntime.dll" -Destination $stageCli -Force
+            Copy-Item "third_party/onnxruntime/lib/onnxruntime.dll" -Destination $stageCliModel -Force
+            Copy-Item "third_party/onnxruntime/lib/onnxruntime.dll" -Destination $stageGui -Force
+            Copy-Item "third_party/onnxruntime/lib/onnxruntime.dll" -Destination $stageGuiModel -Force
+          }
           if (Test-Path "models/en-ne") { Copy-Item -Recurse "models/en-ne" -Destination "$stageCliModel/models/en-ne" -Force }
           if (Test-Path "models/whisper") { Copy-Item -Recurse "models/whisper" -Destination "$stageCliModel/models/whisper" -Force }
           $whisperExe = Get-ChildItem -Path "third_party/whisper.cpp/build" -Filter "whisper-cli.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
