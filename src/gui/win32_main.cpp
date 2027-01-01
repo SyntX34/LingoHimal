@@ -17,6 +17,7 @@
 #include <commctrl.h>
 #include <commdlg.h>
 #include <dwmapi.h>
+#include <mmsystem.h>
 #include <shellapi.h>
 #include <shlobj.h>
 
@@ -61,6 +62,7 @@ constexpr int IDC_AUTOTRANS_BTN = 127;
 constexpr int IDC_ABOUT_BTN = 128;
 
 constexpr UINT_PTR TIMER_AUTOTRANSLATE = 1;
+constexpr UINT_PTR TIMER_AUDIO_LEVEL = 2;
 constexpr UINT AUTOTRANSLATE_DEBOUNCE_MS = 400;
 
 struct HistoryEntry {
@@ -118,6 +120,9 @@ struct AppState {
     HWND autotrans_btn = nullptr;
     HWND about_btn = nullptr;
     bool live_active = false;
+    HWAVEIN wave_in = nullptr;
+    WAVEHDR wave_hdr{};
+    std::vector<std::int16_t> audio_buf;
     bool pinned = false;
     bool auto_translate = false;
     bool save_history = true;
@@ -839,6 +844,28 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             }
             return 0;
         }
+        if (state && wparam == TIMER_AUDIO_LEVEL && state->live_active && state->wave_in) {
+            if (state->wave_hdr.dwFlags & WHDR_DONE) {
+                int peak = 0;
+                for (std::int16_t s : state->audio_buf) {
+                    const int v = s < 0 ? -static_cast<int>(s) : static_cast<int>(s);
+                    if (v > peak) {
+                        peak = v;
+                    }
+                }
+                const int pct = (peak * 100) / 32767;
+                const std::string tag = (pct >= 4) ? "SPEAKING" : "silent";
+                SetStatus(*state, "Live Mic: " + std::to_string(pct) + "% [" + tag +
+                                      "] (STT/NMT runtime not linked yet)");
+                waveInUnprepareHeader(state->wave_in, &state->wave_hdr, sizeof(WAVEHDR));
+                state->wave_hdr = WAVEHDR{};
+                state->wave_hdr.lpData = reinterpret_cast<LPSTR>(state->audio_buf.data());
+                state->wave_hdr.dwBufferLength = static_cast<DWORD>(state->audio_buf.size() * sizeof(std::int16_t));
+                waveInPrepareHeader(state->wave_in, &state->wave_hdr, sizeof(WAVEHDR));
+                waveInAddBuffer(state->wave_in, &state->wave_hdr, sizeof(WAVEHDR));
+            }
+            return 0;
+        }
         break;
 
     case WM_ERASEBKGND:
@@ -912,9 +939,40 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
             state->live_active = !state->live_active;
             SetWindowTextW(state->live_btn, state->live_active ? L"Stop Live" : L"Start Live");
             if (state->live_active) {
-                SetStatus(*state, "Live translation active on selected mic/output. Load STT/NMT models to begin translating speech.");
+                WAVEFORMATEX fmt{};
+                fmt.wFormatTag = WAVE_FORMAT_PCM;
+                fmt.nChannels = 1;
+                fmt.nSamplesPerSec = 16000;
+                fmt.wBitsPerSample = 16;
+                fmt.nBlockAlign = 2;
+                fmt.nAvgBytesPerSec = 32000;
+                const LRESULT dev_sel = SendMessageW(state->mic_combo, CB_GETCURSEL, 0, 0);
+                const UINT dev_id = dev_sel >= 0 ? static_cast<UINT>(dev_sel) : WAVE_MAPPER;
+                if (waveInOpen(&state->wave_in, dev_id, &fmt, 0, 0, CALLBACK_NULL) == MMSYSERR_NOERROR) {
+                    state->audio_buf.assign(3200, 0);
+                    state->wave_hdr = WAVEHDR{};
+                    state->wave_hdr.lpData = reinterpret_cast<LPSTR>(state->audio_buf.data());
+                    state->wave_hdr.dwBufferLength = static_cast<DWORD>(state->audio_buf.size() * sizeof(std::int16_t));
+                    waveInPrepareHeader(state->wave_in, &state->wave_hdr, sizeof(WAVEHDR));
+                    waveInAddBuffer(state->wave_in, &state->wave_hdr, sizeof(WAVEHDR));
+                    waveInStart(state->wave_in);
+                    SetTimer(hwnd, TIMER_AUDIO_LEVEL, 120, nullptr);
+                    SetStatus(*state, "Live mic capture started. Speak to test input level.");
+                } else {
+                    state->live_active = false;
+                    SetWindowTextW(state->live_btn, L"Start Live");
+                    SetStatus(*state, "Failed to open selected microphone.");
+                }
             } else {
-                SetStatus(*state, "Live translation stopped.");
+                KillTimer(hwnd, TIMER_AUDIO_LEVEL);
+                if (state->wave_in) {
+                    waveInStop(state->wave_in);
+                    waveInReset(state->wave_in);
+                    waveInUnprepareHeader(state->wave_in, &state->wave_hdr, sizeof(WAVEHDR));
+                    waveInClose(state->wave_in);
+                    state->wave_in = nullptr;
+                }
+                SetStatus(*state, "Live mic capture stopped.");
             }
         } else if (id == IDC_HISTORY_BTN) {
             ShowHistoryDialog(hwnd, *state);
@@ -968,6 +1026,14 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
 
     case WM_DESTROY:
         if (state) {
+            KillTimer(hwnd, TIMER_AUDIO_LEVEL);
+            if (state->wave_in) {
+                waveInStop(state->wave_in);
+                waveInReset(state->wave_in);
+                waveInUnprepareHeader(state->wave_in, &state->wave_hdr, sizeof(WAVEHDR));
+                waveInClose(state->wave_in);
+                state->wave_in = nullptr;
+            }
             if (state->ui_font) {
                 DeleteObject(state->ui_font);
             }
@@ -1011,7 +1077,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_cmd) {
     RegisterClassExW(&wc);
 
     HWND hwnd = CreateWindowExW(
-        0, class_name, L"LingoHimal 0.2.0 Offline Language Translator",
+        0, class_name, L"LingoHimal 0.3.0 Offline Language Translator",
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT, CW_USEDEFAULT, 1080, 640,
         nullptr, nullptr, instance, &state);
