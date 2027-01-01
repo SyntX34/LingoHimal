@@ -55,7 +55,7 @@ target_compile_definitions(lingohimal_core
 )
 
 if(WIN32)
-    target_link_libraries(lingohimal_core PUBLIC winmm)
+    target_link_libraries(lingohimal_core PUBLIC winmm dxgi)
 endif()
 
 lingohimal_apply_warnings(lingohimal_core)

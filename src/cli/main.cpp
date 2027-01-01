@@ -1,4 +1,5 @@
 #include "lingohimal/audio/audio_devices.hpp"
+#include "lingohimal/common/hardware.hpp"
 #include "lingohimal/core/translation_engine.hpp"
 #include "lingohimal/language/language_detector.hpp"
 
@@ -294,6 +295,20 @@ int main(int argc, char* argv[]) {
                           << (d.is_default ? " (default)" : "") << '\n';
             }
         }
+
+        const auto gpus = lingohimal::hardware::DetectGpus();
+        std::cout << "\nCompute devices (GPUs):\n";
+        if (gpus.empty()) {
+            std::cout << "  (none detected; fallback: cpu)\n";
+        } else {
+            for (const auto& g : gpus) {
+                std::cout << "  " << g.name << " (" << g.vendor << ", "
+                          << g.dedicated_vram_mb << " MB VRAM, provider="
+                          << g.recommended_provider << ")\n";
+            }
+        }
+        std::cout << "Preferred provider: "
+                  << lingohimal::hardware::SelectPreferredProvider(true) << '\n';
         return 0;
     }
 

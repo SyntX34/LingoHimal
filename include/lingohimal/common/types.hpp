@@ -64,6 +64,8 @@ struct EngineConfig {
     std::size_t max_cache_entries = 1024;
     std::size_t max_input_bytes = 1024 * 1024;
     std::size_t memory_budget_bytes = 2ULL * 1024ULL * 1024ULL * 1024ULL;
+    bool prefer_gpu = true;
+    std::string preferred_provider = "auto";
     std::string models_directory = "models";
 };
 
