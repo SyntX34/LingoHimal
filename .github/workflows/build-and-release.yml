@@ -80,10 +80,18 @@ jobs:
       - name: Export English-Nepali model to ONNX
         shell: bash
         run: |
-          python3 -m pip install --quiet optimum[onnxruntime] transformers sentencepiece torch
+          python3 -m venv onnx_venv
+          if [ -f "onnx_venv/bin/activate" ]; then
+            source onnx_venv/bin/activate
+          else
+            source onnx_venv/Scripts/activate
+          fi
+          python -m pip install --quiet optimum[onnxruntime] transformers sentencepiece torch
           mkdir -p models/en-ne
           optimum-cli export onnx --model Helsinki-NLP/opus-mt-en-mul --task seq2seq-lm models/en-ne/
           rm -f models/en-ne/pytorch_model.bin
+          deactivate
+          rm -rf onnx_venv
           ls -lh models/en-ne
 
       - name: Download whisper.cpp model (ggml-base.bin)
