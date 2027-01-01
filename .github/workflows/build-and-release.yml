@@ -77,17 +77,13 @@ jobs:
             cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build_type }} -DLINGOHIMAL_BUILD_TESTS=ON $EXTRA_ARGS
           fi
 
-      - name: Download default English-Nepali model files
+      - name: Export English-Nepali model to ONNX
         shell: bash
         run: |
+          python3 -m pip install --quiet optimum[onnxruntime] transformers sentencepiece torch
           mkdir -p models/en-ne
-          BASE_URL="https://huggingface.co/Helsinki-NLP/opus-mt-en-mul/resolve/main"
-          curl -fsSL "$BASE_URL/config.json" -o models/en-ne/config.json || true
-          curl -fsSL "$BASE_URL/tokenizer_config.json" -o models/en-ne/tokenizer_config.json || true
-          curl -fsSL "$BASE_URL/vocab.json" -o models/en-ne/vocab.json || true
-          curl -fsSL "$BASE_URL/source.spm" -o models/en-ne/source.spm || true
-          curl -fsSL "$BASE_URL/target.spm" -o models/en-ne/target.spm || true
-          curl -fsSL "$BASE_URL/pytorch_model.bin" -o models/en-ne/pytorch_model.bin || true
+          optimum-cli export onnx --model Helsinki-NLP/opus-mt-en-mul --task seq2seq-lm models/en-ne/
+          rm -f models/en-ne/pytorch_model.bin
           ls -lh models/en-ne
 
       - name: Download whisper.cpp model (ggml-base.bin)
